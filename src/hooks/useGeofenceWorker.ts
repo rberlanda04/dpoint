@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, useCallback, useMemo } from 'react';
 import { ObraPessoal, SessaoTrabalho } from '../types';
 import { haversineDistance } from '../utils/geo';
+import { useI18n } from '../i18n';
 
 interface GeofenceEvent {
   obra: ObraPessoal;
@@ -26,6 +27,7 @@ export function useGeofenceWorker({
   onNotification,
   minIntervalMs = 5 * 60 * 1000,
 }: UseGeofenceWorkerOptions) {
+  const { t } = useI18n();
   const watchIdRef = useRef<number | null>(null);
   const lastEventRef = useRef<Map<string, number>>(new Map());
   const [isMonitoring, setIsMonitoring] = useState(false);
@@ -70,7 +72,7 @@ export function useGeofenceWorker({
         });
         if (onNotification) {
           onNotification(
-            '📍 Entrada detectada',
+            t('autoCheckin.notifEnterTitle'),
             `${obra.nome} — ${obra.endereco}`,
             `geofence-worker-enter-${obra.id}`
           );
@@ -86,7 +88,7 @@ export function useGeofenceWorker({
         });
         if (onNotification) {
           onNotification(
-            '📍 Saída detectada',
+            t('autoCheckin.notifExitTitle'),
             `${obra.nome} — ${obra.endereco}`,
             `geofence-worker-exit-${obra.id}`
           );
@@ -105,7 +107,7 @@ export function useGeofenceWorker({
       .map(d => d.obra);
     
     setNearbyObras(nearby);
-  }, [autoObras, minIntervalMs, onGeofenceEvent, onNotification]);
+  }, [autoObras, minIntervalMs, onGeofenceEvent, onNotification, t]);
 
   useEffect(() => {
     if (!enabled || !navigator.geolocation) {

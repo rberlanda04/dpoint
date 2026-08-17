@@ -8,9 +8,10 @@ import { generateSecureToken } from '../utils/crypto';
 import { useAuth } from '../hooks/useAuth';
 import { useI18n } from '../i18n';
 import { Funcionario, Invitation } from '../types';
+import { PLANS } from '../data/saasData';
 
 export default function FuncionariosPage() {
-  const { empresaAdmin, isSuperAdmin } = useAuth();
+  const { empresaAdmin, empresa, isSuperAdmin } = useAuth();
   const { t, lang } = useI18n();
   const [funcionarios, setFuncionarios] = useState<Funcionario[]>([]);
   const [invitations, setInvitations] = useState<Invitation[]>([]);
@@ -27,6 +28,8 @@ export default function FuncionariosPage() {
 
   const locale = lang === 'pt' ? 'pt-BR' : 'en-US';
   const empresaId = isSuperAdmin ? undefined : empresaAdmin?.empresa_id || undefined;
+  const limiteFuncionarios = isSuperAdmin ? Infinity : (empresa ? PLANS[empresa.plano]?.limiteFuncionarios ?? Infinity : Infinity);
+  const atLimite = funcionarios.length >= limiteFuncionarios;
 
   useEffect(() => {
     loadData();
@@ -64,6 +67,15 @@ export default function FuncionariosPage() {
       return;
     }
 
+    if (atLimite) {
+      toast.warning(
+        lang === 'pt'
+          ? `Seu plano permite até ${limiteFuncionarios} funcionários. Faça upgrade para cadastrar mais.`
+          : `Your plan allows up to ${limiteFuncionarios} employees. Upgrade to add more.`
+      );
+      return;
+    }
+
     setSaving(true);
 
     try {
@@ -71,7 +83,10 @@ export default function FuncionariosPage() {
         id_funcionario: id,
         nome: newFunc.nome.trim(),
         cargo: newFunc.cargo.trim(),
-        email: newFunc.email.trim(),
+        // Minúsculo para bater com o e-mail normalizado usado em toda busca de login
+        // (ver useAuth.tsx) — sem isso, um e-mail digitado em caixa mista aqui nunca seria
+        // encontrado pela query where('email', '==', normalizedEmail) no login.
+        email: newFunc.email.trim().toLowerCase(),
         empresa_id: empresaAdmin?.empresa_id || '',
         status: 'Ativo',
       };
@@ -80,6 +95,20 @@ export default function FuncionariosPage() {
       setFuncionarios(prev => [...prev, func]);
 
       if (newFunc.email.trim()) {
+        const normalizedEmail = newFunc.email.trim().toLowerCase();
+        // Um e-mail nunca deve ter dois convites "pending" válidos ao mesmo tempo — o
+        // mais antigo é expirado antes de emitir o novo (ver useAuth.tsx, que sempre usa
+        // o primeiro resultado da busca por status 'pending').
+        const staleInvites = invitations.filter(i => i.email.toLowerCase() === normalizedEmail && i.status === 'pending');
+        for (const stale of staleInvites) {
+          await dataService.updateInvitation(stale.token, { status: 'expired' });
+        }
+        if (staleInvites.length > 0) {
+          setInvitations(prev => prev.map(i =>
+            i.email.toLowerCase() === normalizedEmail && i.status === 'pending' ? { ...i, status: 'expired' } : i
+          ));
+        }
+
         const token = generateSecureToken();
         const now = new Date();
         const expires = new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000);
@@ -156,7 +185,12 @@ export default function FuncionariosPage() {
         title={t('func.title')}
         subtitle={t('func.subtitle', { count: funcionarios.length, pending: filteredInvitations.length })}
         action={
-          <Button icon={<Plus className="w-4 h-4" />} onClick={() => setShowAdd(true)}>
+          <Button
+            icon={<Plus className="w-4 h-4" />}
+            onClick={() => setShowAdd(true)}
+            disabled={atLimite}
+            title={atLimite ? (lang === 'pt' ? `Limite do plano atingido (${limiteFuncionarios})` : `Plan limit reached (${limiteFuncionarios})`) : undefined}
+          >
             {t('func.new')}
           </Button>
         }

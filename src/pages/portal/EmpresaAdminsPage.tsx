@@ -73,7 +73,10 @@ export default function EmpresaAdminsPage() {
     const invitation: Invitation = {
       id: token,
       token,
-      email: newAdmin.email,
+      // Minúsculo para bater com o e-mail normalizado usado na busca de convite pendente
+      // no login (ver useAuth.tsx) — sem isso, um convite criado com e-mail em caixa mista
+      // nunca seria encontrado.
+      email: newAdmin.email.trim().toLowerCase(),
       nome: newAdmin.nome,
       empresa_id: newAdmin.empresa_id,
       empresa_nome: empresa?.nome,

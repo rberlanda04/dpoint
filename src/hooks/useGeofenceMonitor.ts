@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, useCallback, useMemo } from 'react';
 import { LocalServico, RegistroPonto } from '../types';
 import { haversineDistance } from '../utils/geo';
+import { useI18n } from '../i18n';
 
 interface GeofenceEvent {
   local: LocalServico;
@@ -28,6 +29,7 @@ export function useGeofenceMonitor({
   onNotification,
   minIntervalMs = 5 * 60 * 1000,
 }: UseGeofenceMonitorOptions) {
+  const { t } = useI18n();
   const lastEventRef = useRef<Map<string, number>>(new Map());
   const [nearbyLocais, setNearbyLocais] = useState<LocalServico[]>([]);
 
@@ -67,7 +69,7 @@ export function useGeofenceMonitor({
         });
         if (onNotification) {
           onNotification(
-            '📍 Entrada detectada',
+            t('autoCheckin.notifEnterTitle'),
             `${local.nome_empresa} — ${local.cidade}`,
             `geofence-enter-${local.id_local}`
           );
@@ -83,7 +85,7 @@ export function useGeofenceMonitor({
         });
         if (onNotification) {
           onNotification(
-            '📍 Saída detectada',
+            t('autoCheckin.notifExitTitle'),
             `${local.nome_empresa} — ${local.cidade}`,
             `geofence-exit-${local.id_local}`
           );
@@ -102,7 +104,7 @@ export function useGeofenceMonitor({
       .map(d => d.local);
 
     setNearbyLocais(nearby);
-  }, [enabled, currentPosition, autoLocais, minIntervalMs, onGeofenceEvent, onNotification]);
+  }, [enabled, currentPosition, autoLocais, minIntervalMs, onGeofenceEvent, onNotification, t]);
 
   return {
     nearbyLocais,

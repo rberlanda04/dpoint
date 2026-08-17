@@ -9,8 +9,17 @@ service cloud.firestore {
       return request.auth != null;
     }
 
-    // Super admin: agora baseado em uma collection em vez de email hardcoded.
-    // Crie o documento /super_admins/{uid} com { ativo: true } para cada super admin.
+    // Minúsculo para bater com o client, que sempre normaliza e-mail com
+    // .trim().toLowerCase() antes de gravar ou consultar (ver src/hooks/useAuth.tsx).
+    // Sem isso, contas com e-mail de Auth em caixa mista (ex: login Google preservando
+    // "John@Example.com") falhariam silenciosamente em toda checagem de e-mail abaixo.
+    function authEmail() {
+      return request.auth.token.email.lower();
+    }
+
+    // Super admin: baseado em uma collection em vez de email hardcoded.
+    // O documento /super_admins/{uid} só pode ser criado manualmente (Admin SDK/console) —
+    // não existe caminho de criação via client, veja bloco CONFIGURAÇÕES abaixo.
     function isAdmin() {
       return isAuthenticated()
         && exists(/databases/$(database)/documents/super_admins/$(request.auth.uid))
@@ -28,7 +37,6 @@ service cloud.firestore {
     }
 
     // Verifica se o recurso EXISTENTE pertence à empresa do admin logado.
-    // Uses exists() guard to avoid get() throwing on non-existent empresa_admins doc.
     function ownsEmpresaId(empresaIdField) {
       return isAdmin()
         || (isAuthenticated()
@@ -37,7 +45,6 @@ service cloud.firestore {
     }
 
     // Verifica se o recurso NOVO pertence à empresa do admin logado.
-    // Uses exists() guard to avoid get() throwing on non-existent empresa_admins doc.
     function requestOwnsEmpresaId(empresaIdField) {
       return isAdmin()
         || (isAuthenticated()
@@ -45,63 +52,105 @@ service cloud.firestore {
             && request.resource.data[empresaIdField] == getEmpresaId());
     }
 
-    // Verifica se o usuário autenticado é funcionário da mesma empresa do recurso.
-    function isFuncionarioOfEmpresa() {
+    // Vínculo funcionário → empresa para o usuário logado, resolvido via
+    // /funcionario_links/{uid} (ver bloco FUNCIONARIO_LINKS). Necessário porque o ID
+    // do documento em /funcionarios nem sempre é igual ao uid do Firebase Auth.
+    function funcionarioLinkExists() {
       return isAuthenticated()
-        && exists(/databases/$(database)/documents/funcionarios/$(request.auth.uid))
-        && get(/databases/$(database)/documents/funcionarios/$(request.auth.uid)).data.empresa_id == resource.data.empresa_id;
+        && exists(/databases/$(database)/documents/funcionario_links/$(request.auth.uid));
+    }
+
+    function funcionarioEmpresaId() {
+      return get(/databases/$(database)/documents/funcionario_links/$(request.auth.uid)).data.empresa_id;
+    }
+
+    function funcionarioId() {
+      return get(/databases/$(database)/documents/funcionario_links/$(request.auth.uid)).data.funcionario_id;
+    }
+
+    function isFuncionarioOfEmpresa(empresaId) {
+      return funcionarioLinkExists() && funcionarioEmpresaId() == empresaId;
     }
 
     // ─── SUPER ADMINS ──────────────────────────────────────────
     match /super_admins/{uid} {
       allow read: if isAdmin() || (isAuthenticated() && request.auth.uid == uid);
-      allow create: if isAuthenticated() && request.auth.uid == uid;
+      // Sem allow create: o primeiro super_admin é criado manualmente via Firebase
+      // Console/Admin SDK. Depois disso, apenas outro super_admin pode promover alguém.
+      allow create: if isAdmin();
       allow update: if isAdmin() || (isAuthenticated() && request.auth.uid == uid);
       allow delete: if isAdmin();
     }
 
+    // ─── VÍNCULO FUNCIONÁRIO ↔ EMPRESA ─────────────────────────
+    // Criado uma vez, no momento em que a conta do funcionário é vinculada ao doc em
+    // /funcionarios (ver useAuth.tsx). A criação exige provar, através dos dados já
+    // gravados no funcionário, que o e-mail autenticado é o dono daquele registro —
+    // não depende de nenhuma outra escrita do mesmo request (evita problema de ordem).
+    match /funcionario_links/{uid} {
+      allow get: if isAdmin() || isEmpresaAdmin() || (isAuthenticated() && request.auth.uid == uid);
+      allow list: if isAdmin() || isEmpresaAdmin();
+      allow create: if isAuthenticated() && request.auth.uid == uid
+        && request.resource.data.keys().hasAll(['funcionario_id', 'empresa_id'])
+        && request.resource.data.funcionario_id is string
+        && request.resource.data.empresa_id is string
+        && get(/databases/$(database)/documents/funcionarios/$(request.resource.data.funcionario_id)).data.email == authEmail()
+        && get(/databases/$(database)/documents/funcionarios/$(request.resource.data.funcionario_id)).data.empresa_id == request.resource.data.empresa_id;
+      allow update: if false;
+      allow delete: if isAdmin() || isEmpresaAdmin() || (isAuthenticated() && request.auth.uid == uid);
+    }
+
     // ─── FUNCIONÁRIOS ──────────────────────────────────────────
-    // Leitura: super admin (tudo), empresa admin (sua empresa), funcionário (sua empresa).
     match /funcionarios/{funcionarioId} {
       allow read: if isAdmin()
         || (isEmpresaAdmin() && resource.data.empresa_id == getEmpresaId())
-        || isAuthenticated();
-      allow list: if isAuthenticated();
-      // Invite flow: employee can create their own doc if it contains their uid.
+        || isFuncionarioOfEmpresa(resource.data.empresa_id)
+        // Auto-busca do próprio registro (login, onboarding): só retorna o doc do
+        // próprio usuário, nunca dados de terceiros.
+        || (isAuthenticated() && resource.data.get('email', '') == authEmail())
+        || (isAuthenticated() && resource.data.get('uid', '') == request.auth.uid);
+
+      // Convite: o próprio funcionário pode criar seu doc se ele já contém o próprio uid,
+      // limitado à empresa indicada no convite (verificada por requestOwnsEmpresaId só
+      // quando quem cria é um admin; a auto-criação via convite valida abaixo).
       allow create: if isAuthenticated() && (
         requestOwnsEmpresaId('empresa_id')
-        || (request.resource.data.keys().hasAny(['uid'])
-            && request.resource.data.uid == request.auth.uid)
+        || (request.resource.data.get('uid', '') == request.auth.uid
+            && request.resource.data.get('email', '') == authEmail())
       );
-      // Invite flow: employee can claim an unclaimed doc (no uid field) or update their own (uid matches).
+
+      // Convite: o funcionário pode reivindicar um doc ainda não vinculado (sem uid) cujo
+      // e-mail bata com o seu, ou atualizar o próprio doc já vinculado. Nunca pode alterar
+      // outros campos (cargo, empresa_id, status) nessa mesma escrita.
       allow update: if ownsEmpresaId('empresa_id')
         || (isAuthenticated() && (
-          resource.data.email == request.auth.email
-          || resource.data.email == ''
-          || !resource.data.keys().hasAny(['email'])
-          || (resource.data.keys().hasAny(['uid']) && resource.data.uid == request.auth.uid)
-        ));
+              resource.data.get('email', '') == authEmail()
+              || resource.data.get('uid', '') == request.auth.uid
+            )
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['uid', 'status', 'email']));
+
       allow delete: if ownsEmpresaId('empresa_id');
     }
 
     // ─── LOCAIS DE SERVIÇO ─────────────────────────────────────
-    // Leitura: super admin (tudo), empresa admin (sua empresa), autenticado (para kiosk check-in).
     match /locais/{localId} {
       allow read: if isAdmin()
         || (isEmpresaAdmin() && resource.data.empresa_id == getEmpresaId())
-        || isAuthenticated();
+        || isFuncionarioOfEmpresa(resource.data.empresa_id);
       allow create: if isAuthenticated() && requestOwnsEmpresaId('empresa_id');
       allow update: if ownsEmpresaId('empresa_id');
       allow delete: if ownsEmpresaId('empresa_id');
     }
 
     // ─── REGISTROS DE PONTO ────────────────────────────────────
-    // Leitura isolada por empresa; criação exige campos obrigatórios + autenticação.
+    // Imutáveis por design: um registro de ponto é a prova do horário trabalhado, então
+    // depois de criado ninguém pode alterá-lo ou apagá-lo pelo client (nem o próprio admin
+    // da empresa). Uma correção deve virar um novo registro de ajuste, nunca um update.
     match /registros/{registroId} {
       allow read: if isAdmin()
         || (isEmpresaAdmin() && resource.data.empresa_id == getEmpresaId())
-        || isAuthenticated();
-      allow list: if isAuthenticated();
+        || isFuncionarioOfEmpresa(resource.data.empresa_id);
+
       allow create: if isAuthenticated()
         && request.resource.data.keys().hasAll(
             ['id_funcionario', 'id_local', 'tipo', 'data_hora', 'empresa_id']
@@ -110,20 +159,48 @@ service cloud.firestore {
         && request.resource.data.id_funcionario is string
         && request.resource.data.id_local is string
         && request.resource.data.data_hora is string
-        && request.resource.data.empresa_id is string;
-      allow update, delete: if ownsEmpresaId('empresa_id');
+        && request.resource.data.empresa_id is string
+        && (
+          // B2B: precisa existir um funcionário real, da mesma empresa informada, e quem
+          // grava tem que ser admin da empresa, o próprio funcionário (via vínculo) ou
+          // super admin.
+          (
+            exists(/databases/$(database)/documents/funcionarios/$(request.resource.data.id_funcionario))
+            && get(/databases/$(database)/documents/funcionarios/$(request.resource.data.id_funcionario)).data.empresa_id == request.resource.data.empresa_id
+            && (
+              isAdmin()
+              || (isEmpresaAdmin() && request.resource.data.empresa_id == getEmpresaId())
+              || (isFuncionarioOfEmpresa(request.resource.data.empresa_id)
+                  && funcionarioId() == request.resource.data.id_funcionario)
+            )
+          )
+          // B2C: trabalhador avulso só grava sessão própria (id_funcionario == seu uid).
+          || (request.resource.data.id_funcionario == request.auth.uid
+              && exists(/databases/$(database)/documents/trabalhadores/$(request.auth.uid)))
+        );
+
+      allow update: if false;
+      allow delete: if false;
     }
 
     // ─── CONFIGURAÇÕES DO SISTEMA ──────────────────────────────
     match /config/{configId} {
-      allow read: if isAuthenticated();
-      allow create: if isAuthenticated() && !exists(/databases/$(database)/documents/config/$(configId));
+      // A lista de e-mails autorizados a virar super_admin é sensível — só um super_admin
+      // pode lê-la ou criá-la. Os demais documentos de config seguem a regra anterior.
+      allow read: if configId == 'super_admin_emails' ? isAdmin() : isAuthenticated();
+      allow create: if configId == 'super_admin_emails'
+        ? isAdmin()
+        : (isAuthenticated() && !exists(/databases/$(database)/documents/config/$(configId)));
       allow update, delete: if isAdmin() || isEmpresaAdmin();
     }
 
-    // ─── SaaS - EMPRESAS (super admin only) ────────────────────
+    // ─── SaaS - EMPRESAS ────────────────────────────────────────
+    // Um empresa_admin pode ler (get) o próprio doc — precisa saber o plano contratado
+    // para aplicar os limites de funcionários/locais na UI (ver src/data/saasData.ts).
+    // list/create/update/delete continuam exclusivos do super_admin.
     match /empresas/{empresaId} {
-      allow read, create, update, delete: if isAdmin();
+      allow get: if isAdmin() || (isEmpresaAdmin() && empresaId == getEmpresaId());
+      allow list, create, update, delete: if isAdmin();
     }
 
     // ─── SaaS - VENDAS (super admin only) ──────────────────────
@@ -148,7 +225,7 @@ service cloud.firestore {
     // ─── TRABALHADORES AVULSOS (B2C) ───────────────────────────
     match /trabalhadores/{trabalhadorId} {
       allow read: if isAuthenticated() && (isAdmin() || request.auth.uid == trabalhadorId);
-      allow list: if isAuthenticated();
+      allow list: if isAdmin();
       allow create: if isAuthenticated() && request.auth.uid == trabalhadorId;
       allow update: if isAuthenticated() && request.auth.uid == trabalhadorId;
       allow delete: if isAdmin();
@@ -163,12 +240,20 @@ service cloud.firestore {
     }
 
     // ─── CONVITES ──────────────────────────────────────────────
+    // O ID do documento é o próprio token (48 chars aleatórios, ver src/utils/crypto.ts).
     match /invitations/{token} {
-      allow get: if true;
+      allow get: if true; // validação pública do token na tela de aceite do convite
       allow list: if isAdmin() || isEmpresaAdmin();
       allow create: if isAdmin() || isEmpresaAdmin();
-      allow update: if isAdmin() || isEmpresaAdmin() || isAuthenticated();
-      allow delete: if isAdmin();
+      // Quem criou o convite pode editar livremente (reenviar, revogar, trocar papel).
+      // O convidado só pode marcar o próprio convite como aceito — nunca mudar role,
+      // empresa_id ou email para escalar privilégio.
+      allow update: if isAdmin() || isEmpresaAdmin()
+        || (isAuthenticated()
+            && resource.data.email == authEmail()
+            && resource.data.status == 'pending'
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'used_at']));
+      allow delete: if isAdmin() || isEmpresaAdmin();
     }
 
     // ─── OBRAS PESSOAIS (B2C Worker) ──────────────────────────
@@ -187,15 +272,37 @@ service cloud.firestore {
       allow delete: if isAuthenticated() && resource.data.trabalhador_id == request.auth.uid;
     }
 
+    // ─── AUDITORIA DE REGISTROS (gerado só pela Cloud Function auditRegistro) ──
+    // Sem regra de create/update/delete aqui de propósito: só a Admin SDK (que ignora
+    // estas regras) deve escrever nesta coleção. Ver functions/src/index.ts.
+    match /registro_audits/{registroId} {
+      allow read: if isAdmin()
+        || (isEmpresaAdmin() && get(/databases/$(database)/documents/registros/$(registroId)).data.empresa_id == getEmpresaId());
+    }
+
+    // ─── VIOLAÇÕES DE LIMITE DE PLANO (gerado só pela Cloud Function) ──────────
+    match /plan_limit_violations/{violationId} {
+      allow read: if isAdmin();
+    }
+
     // ─── COMPARTILHAMENTOS (Relatórios compartilhados) ────────
+    // Campo de ownership é trabalhador_id (ver Compartilhamento em src/types.ts) — as
+    // regras antigas checavam "user_id", um campo que o app nunca escreve, o que
+    // bloqueava toda escrita nesta coleção.
     match /compartilhamentos/{compartId} {
-      allow read: if isAuthenticated() && (
-        resource.data.user_id == request.auth.uid
-        || resource.data.compartilhado_com == request.auth.uid
+      // Link público do card de conquista (rota /worker/compartilhar/:id, sem login —
+      // ver WorkerCompartilharPublicPage.tsx), mesmo padrão de invitations/{token}: get
+      // por ID é público, mas list continua restrito ao dono. O ID usa 6 chars aleatórios
+      // + timestamp (ver generateId em src/utils/crypto.ts) e o doc só expõe estatísticas
+      // agregadas, sem dado sensível.
+      allow get: if true;
+      allow list: if isAuthenticated() && (
+        resource.data.trabalhador_id == request.auth.uid
+        || resource.data.get('compartilhado_com', '') == request.auth.uid
       );
-      allow create: if isAuthenticated() && request.resource.data.user_id == request.auth.uid;
-      allow update: if isAuthenticated() && resource.data.user_id == request.auth.uid;
-      allow delete: if isAuthenticated() && resource.data.user_id == request.auth.uid;
+      allow create: if isAuthenticated() && request.resource.data.trabalhador_id == request.auth.uid;
+      allow update: if isAuthenticated() && resource.data.trabalhador_id == request.auth.uid;
+      allow delete: if isAuthenticated() && resource.data.trabalhador_id == request.auth.uid;
     }
   }
 }

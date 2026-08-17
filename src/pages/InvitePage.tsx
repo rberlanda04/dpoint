@@ -131,7 +131,11 @@ export default function InvitePage() {
       }
       if (new Date(inv.expires_at) < new Date()) {
         setStatus('expired');
-        await dataService.updateInvitation(inv.token, { status: 'expired' });
+        // Best-effort cleanup: o visitante ainda não está autenticado neste ponto (a
+        // tela de convite é pública), e as regras exigem login para editar o convite —
+        // então essa marcação pode falhar por permissão. Isso é aceitável, não deve
+        // sobrescrever o status 'expired' já exibido com uma mensagem de erro genérica.
+        dataService.updateInvitation(inv.token, { status: 'expired' }).catch(() => {});
         return;
       }
       setInvitation(inv);

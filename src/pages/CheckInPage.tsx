@@ -53,7 +53,7 @@ export default function CheckInPage() {
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
   const { t } = useI18n();
-  const { user, userRole, logout } = useAuth();
+  const { user, userRole, logout, loading: authLoading } = useAuth();
   const [step, setStep] = useState<Step>('scan');
   const [funcionarios, setFuncionarios] = useState<Funcionario[]>([]);
   const [locais, setLocais] = useState<LocalServico[]>([]);
@@ -204,7 +204,10 @@ export default function CheckInPage() {
       },
       (err) => {
         setLocationStatus('error');
-        setLocationError(err.message);
+        // GeolocationPositionError.code: 1=PERMISSION_DENIED, 2=POSITION_UNAVAILABLE, 3=TIMEOUT.
+        // Mensagens localizadas e acionáveis em vez do texto cru do navegador (ex: "User denied Geolocation").
+        const key = err.code === 1 ? 'checkin.gpsDenied' : err.code === 2 ? 'checkin.gpsUnavailable' : 'checkin.gpsTimeout';
+        setLocationError(t(key));
       },
       { enableHighAccuracy: true, timeout: 15000, maximumAge: 60000 }
     );
@@ -353,7 +356,7 @@ export default function CheckInPage() {
   };
 
   const handleSubmit = async () => {
-    if (!selectedFunc || !selectedLocal || !geoPosition) return;
+    if (!selectedFunc || !selectedLocal) return;
     setSubmitting(true);
     setSubmitError('');
 
@@ -366,6 +369,9 @@ export default function CheckInPage() {
         fotoFinal = await uploadPhotoEvidence(photoUrl, idRegistro);
       }
 
+      // Sem GPS confiável (permissão negada, sinal indisponível, timeout), o registro ainda
+      // é enviado — mas sem coordenadas e sinalizado, para não travar quem está tentando
+      // bater ponto num canteiro com sinal fraco. Um gestor pode revisar depois.
       const registro: RegistroPonto = {
         id_registro: idRegistro,
         id_funcionario: selectedFunc.id_funcionario,
@@ -373,14 +379,14 @@ export default function CheckInPage() {
         empresa_id: selectedLocal.empresa_id || selectedFunc.empresa_id || '',
         tipo,
         data_hora: new Date().toISOString(),
-        latitude_registro: geoPosition.lat,
-        longitude_registro: geoPosition.lng,
-        precisao_gps: Math.round(geoPosition.accuracy),
+        latitude_registro: geoPosition?.lat ?? 0,
+        longitude_registro: geoPosition?.lng ?? 0,
+        precisao_gps: geoPosition ? Math.round(geoPosition.accuracy) : -1,
         observacao,
         nome_funcionario: selectedFunc.nome,
         nome_local: selectedLocal.nome_empresa,
-        dentro_geofence: isWithinGeofence(),
-        tipo_verificacao: geoPosition ? 'GPS' : 'Nenhum',
+        dentro_geofence: geoPosition ? isWithinGeofence() : false,
+        tipo_verificacao: geoPosition ? 'GPS' : 'Sem GPS — revisão manual',
         foto_url: fotoFinal,
       };
 
@@ -471,12 +477,33 @@ export default function CheckInPage() {
     f.id_funcionario.includes(searchFunc)
   );
 
-  if (loading) {
+  if (loading || authLoading) {
     return (
       <div className="min-h-screen bg-slate-50 flex items-center justify-center">
         <div className="text-center space-y-3">
           <Loader2 className="w-8 h-8 text-indigo-500 animate-spin mx-auto" />
           <p className="text-sm text-slate-500">{t('common.loading')}</p>
+        </div>
+      </div>
+    );
+  }
+
+  // Sem login algum neste dispositivo, toda leitura/escrita no Firestore (funcionários,
+  // locais, registros) falha por permissão — sem esse aviso, quem escaneia um QR Code sem
+  // estar logado passava pelo fluxo inteiro (GPS, foto, confirmação) só pra falhar no envio
+  // final, às vezes vendo dados antigos em cache local em vez de um erro claro.
+  if (!user) {
+    return (
+      <div className="min-h-screen bg-slate-50 flex items-center justify-center">
+        <div className="text-center space-y-4 max-w-sm px-4">
+          <Logo iconSize="lg" className="mx-auto" />
+          <div>
+            <h2 className="text-lg font-bold text-slate-800">{t('checkin.loginRequiredTitle')}</h2>
+            <p className="text-sm text-slate-500 mt-1">{t('checkin.loginRequiredDesc')}</p>
+          </div>
+          <Button onClick={() => navigate('/login')} className="w-full">
+            {t('landing.login')}
+          </Button>
         </div>
       </div>
     );
@@ -488,7 +515,7 @@ export default function CheckInPage() {
         <div className="text-center space-y-3 max-w-sm px-4">
           <AlertTriangle className="w-10 h-10 text-amber-500 mx-auto" />
           <h2 className="text-lg font-bold text-slate-800">{t('checkin.noSiteFound')}</h2>
-          <p className="text-sm text-slate-500">{user ? 'Nenhum local encontrado para sua empresa. Faça login novamente.' : 'Escaneie o QR Code de uma obra ou faça login para acessar.'}</p>
+          <p className="text-sm text-slate-500">{t('checkin.noSiteDesc')}</p>
         </div>
       </div>
     );
@@ -531,6 +558,13 @@ export default function CheckInPage() {
           )}
         </div>
       </div>
+
+      {(locationStatus === 'idle' || locationStatus === 'loading') && (
+        <div className="mx-4 mt-3 flex items-start gap-2 rounded-xl border border-sky-200 bg-sky-50 px-3 py-2 text-xs text-sky-800">
+          <MapPin className="w-3.5 h-3.5 mt-0.5 flex-none" />
+          <span>{t('checkin.locationContext')}</span>
+        </div>
+      )}
 
       {/* Progress Steps */}
       <div className="px-4 py-3 flex items-center gap-2">
@@ -713,7 +747,7 @@ export default function CheckInPage() {
           <div className="space-y-4">
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2">
-                <button onClick={() => setStep('scan')} className="p-1.5 rounded-lg hover:bg-slate-100 cursor-pointer border-0 bg-transparent">
+                <button onClick={() => setStep('scan')} aria-label={t('common.back')} className="p-1.5 rounded-lg hover:bg-slate-100 cursor-pointer border-0 bg-transparent">
                   <ArrowLeft className="w-4 h-4 text-slate-600" />
                 </button>
                 <h2 className="text-base font-bold text-slate-800">{t('checkin.confirmLocation')}</h2>
@@ -829,7 +863,7 @@ export default function CheckInPage() {
             </div>
 
             {pairWarning && (
-              <div className="bg-amber-50 border border-amber-200 rounded-xl px-4 py-2 text-xs text-amber-700 flex items-center gap-2">
+              <div className="bg-red-50 border border-red-200 rounded-xl px-4 py-2 text-xs text-red-700 flex items-center gap-2">
                 <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
                 {pairWarning}
               </div>
@@ -845,7 +879,7 @@ export default function CheckInPage() {
                   setStep('photo');
                 }
               }}
-              disabled={!selectedFunc || !selectedLocal}
+              disabled={!selectedFunc || !selectedLocal || !!pairWarning}
             >
               {t('common.continue')}
             </Button>
@@ -856,7 +890,7 @@ export default function CheckInPage() {
         {step === 'photo' && config.use_camera_photo !== false && (
           <div className="space-y-4">
             <div className="flex items-center gap-2">
-              <button onClick={() => setStep('location')} className="p-1.5 rounded-lg hover:bg-slate-100 cursor-pointer border-0 bg-transparent">
+              <button onClick={() => setStep('location')} aria-label={t('common.back')} className="p-1.5 rounded-lg hover:bg-slate-100 cursor-pointer border-0 bg-transparent">
                 <ArrowLeft className="w-4 h-4 text-slate-600" />
               </button>
               <h2 className="text-base font-bold text-slate-800">{t('checkin.photoOptional')}</h2>
@@ -904,7 +938,7 @@ export default function CheckInPage() {
         {step === 'confirm' && (
           <div className="space-y-4">
             <div className="flex items-center gap-2">
-              <button onClick={() => setStep(config.use_camera_photo !== false ? 'photo' : 'location')} className="p-1.5 rounded-lg hover:bg-slate-100 cursor-pointer border-0 bg-transparent">
+              <button onClick={() => setStep(config.use_camera_photo !== false ? 'photo' : 'location')} aria-label={t('common.back')} className="p-1.5 rounded-lg hover:bg-slate-100 cursor-pointer border-0 bg-transparent">
                 <ArrowLeft className="w-4 h-4 text-slate-600" />
               </button>
               <h2 className="text-base font-bold text-slate-800">{t('checkin.confirmTitle')}</h2>
@@ -969,9 +1003,16 @@ export default function CheckInPage() {
               />
             </div>
 
+            {locationStatus !== 'success' && (
+              <div className="bg-amber-50 border border-amber-200 rounded-xl px-4 py-2.5 text-xs text-amber-700 flex items-start gap-2">
+                <AlertTriangle className="w-3.5 h-3.5 mt-0.5 shrink-0" />
+                {t('checkin.noGpsNotice')}
+              </div>
+            )}
+
             <div className="flex gap-2">
               <Button variant="secondary" className="flex-1" onClick={() => setStep(config.use_camera_photo !== false ? 'photo' : 'location')} disabled={submitting}>{t('common.back')}</Button>
-              <Button className="flex-1" onClick={handleSubmit} disabled={submitting || locationStatus !== 'success'}>
+              <Button className="flex-1" onClick={handleSubmit} disabled={submitting || locationStatus === 'loading'}>
                 {submitting ? <Loader2 className="w-4 h-4 animate-spin" /> : t('checkin.confirmRecord')}
               </Button>
             </div>

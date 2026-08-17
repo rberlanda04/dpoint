@@ -59,7 +59,7 @@ export default function WorkerCheckInPage() {
 
   const sendNotification = useCallback((title: string, body: string, tag: string) => {
     if ('Notification' in window && Notification.permission === 'granted') {
-      try { new Notification(title, { body, icon: '/favicon.ico', tag }); } catch {}
+      try { new Notification(title, { body, icon: '/pwa-192x192.png', tag }); } catch {}
     }
   }, []);
 
@@ -69,8 +69,8 @@ export default function WorkerCheckInPage() {
     enabled: !!trabalhador && !!trabalhador.id && ativas.length > 0,
     onGeofenceEvent: (event) => {
       const { obra, eventType, position } = event;
-      const title = eventType === 'enter' ? '📍 Entrada detectada' : '📍 Saída detectada';
-      sendNotification(title, `${obra.nome} — ${obra.endereco}`, `geofence-worker-${eventType}-${obra.id}`);
+      // Notificação já é enviada pelo useGeofenceWorker via onNotification — chamar
+      // sendNotification aqui de novo duplicaria o alerta (ver mesma correção em AutoCheckinPage.tsx).
       setOverlayEvent({ obra, eventType, position });
       setOverlayOpen(true);
     },
@@ -117,7 +117,9 @@ export default function WorkerCheckInPage() {
         setPositionError('');
       },
       (err) => {
-        setPositionError(err.message);
+        // GeolocationPositionError.code: 1=PERMISSION_DENIED, 2=POSITION_UNAVAILABLE, 3=TIMEOUT.
+        const key = err.code === 1 ? 'checkin.gpsDenied' : err.code === 2 ? 'checkin.gpsUnavailable' : 'checkin.gpsTimeout';
+        setPositionError(t(key));
         setPositionLoading(false);
       },
       { enableHighAccuracy: true, timeout: 15000 }
@@ -125,7 +127,7 @@ export default function WorkerCheckInPage() {
   };
 
   const handleRegister = async (obraId: string) => {
-    if (!trabalhador || !currentPosition) return;
+    if (!trabalhador) return;
     setRegistering(true);
 
     try {
@@ -138,15 +140,17 @@ export default function WorkerCheckInPage() {
         fotoFinal = await uploadPhotoEvidence(photoUrl, id);
       }
 
+      // Sem localização confirmada, registramos mesmo assim (sinalizado) em vez de travar
+      // quem está tentando bater ponto com sinal fraco.
       const sessao: SessaoTrabalho = {
         id,
         trabalhador_id: trabalhador.id,
         obra_id: obraId,
         tipo,
         data_hora: new Date().toISOString(),
-        latitude: currentPosition.lat,
-        longitude: currentPosition.lng,
-        dentro_geofence: nearbyObras.some(o => o.id === obraId) || true,
+        latitude: currentPosition?.lat ?? 0,
+        longitude: currentPosition?.lng ?? 0,
+        dentro_geofence: currentPosition ? (nearbyObras.some(o => o.id === obraId) || true) : false,
         observacao: observacao || undefined,
         foto_url: fotoFinal || undefined,
       };
@@ -166,7 +170,7 @@ export default function WorkerCheckInPage() {
     const file = e.target.files?.[0];
     if (file) {
       if (file.size > 10 * 1024 * 1024) {
-        alert('Foto muito grande. Máximo 10MB.');
+        alert(t('checkin.photoTooBig'));
         return;
       }
       const compressed = await compressImage(file, 800, 0.6);
@@ -338,7 +342,7 @@ export default function WorkerCheckInPage() {
                           size="sm"
                           className="flex-1"
                           onClick={() => handleRegister(obra.id)}
-                          disabled={registering || !currentPosition}
+                          disabled={registering}
                         >
                           {registering ? <Loader2 className="w-4 h-4 animate-spin" /> : t('worker.checkin.registrar')}
                         </Button>
@@ -357,7 +361,6 @@ export default function WorkerCheckInPage() {
                       variant={suggestedSessaoTipo === 'inicio' ? 'primary' : 'secondary'}
                       icon={suggestedSessaoTipo === 'inicio' ? <PlayCircle className="w-4 h-4" /> : <PauseCircle className="w-4 h-4" />}
                       onClick={() => setSelectedObra(obra.id)}
-                      disabled={!currentPosition}
                     >
                       {suggestedSessaoTipo === 'inicio' ? 'Entrada' : 'Saída'}
                     </Button>

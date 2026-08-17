@@ -1,6 +1,7 @@
 import React, { Suspense } from 'react';
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import { AuthProvider, useAuth } from './hooks/useAuth';
+import { WorkerAuthProvider } from './hooks/useWorkerAuth';
 import { I18nProvider, useI18n } from './i18n';
 import { ToastProvider } from './components/ui/Toast';
 import { Loader2 } from 'lucide-react';
@@ -25,6 +26,8 @@ const CheckInPage = React.lazy(() => import('./pages/CheckInPage'));
 const FuncionarioDashboard = React.lazy(() => import('./pages/FuncionarioDashboard'));
 const B2bPage = React.lazy(() => import('./pages/B2bPage'));
 const WorkerPortalPage = React.lazy(() => import('./pages/WorkerPortalPage'));
+const WorkerCompartilharPage = React.lazy(() => import('./pages/worker/WorkerCompartilharPage'));
+const WorkerCompartilharPublicPage = React.lazy(() => import('./pages/worker/WorkerCompartilharPublicPage'));
 const InvitePage = React.lazy(() => import('./pages/InvitePage'));
 const CompaniesPage = React.lazy(() => import('./pages/portal/CompaniesPage'));
 const AccessKeysPage = React.lazy(() => import('./pages/portal/AccessKeysPage'));
@@ -115,9 +118,23 @@ export default function App() {
 
               {/* Worker Portal (B2C) — supports Guest Mode for instant trial */}
               <Route path="/worker" element={
-                <WorkerRoute>
-                  <LazyPage><WorkerPortalPage /></LazyPage>
-                </WorkerRoute>
+                <WorkerAuthProvider>
+                  <WorkerRoute>
+                    <LazyPage><WorkerPortalPage /></LazyPage>
+                  </WorkerRoute>
+                </WorkerAuthProvider>
+              } />
+
+              {/* Worker Sharing Pages */}
+              <Route path="/worker/compartilhar" element={
+                <WorkerAuthProvider>
+                  <WorkerRoute>
+                    <LazyPage><WorkerCompartilharPage /></LazyPage>
+                  </WorkerRoute>
+                </WorkerAuthProvider>
+              } />
+              <Route path="/worker/compartilhar/:id" element={
+                <LazyPage><WorkerCompartilharPublicPage /></LazyPage>
               } />
 
               {/* Funcionario Dashboard (B2B Employee) */}

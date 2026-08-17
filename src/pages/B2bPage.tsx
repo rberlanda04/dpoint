@@ -90,7 +90,7 @@ export default function B2bPage() {
         const eid = f.empresa_id || '';
         if (!empresasMap.has(eid)) {
           const admin = empresaAdmins.find(a => a.empresa_id === eid);
-          const nomeEmpresa = admin?.nome_empresa || eid || (lang === 'pt' ? 'Sem empresa' : 'No company');
+          const nomeEmpresa = admin?.empresa_nome || eid || (lang === 'pt' ? 'Sem empresa' : 'No company');
           empresasMap.set(eid, {
             id: eid,
             nome: nomeEmpresa,

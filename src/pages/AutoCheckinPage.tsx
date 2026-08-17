@@ -66,7 +66,7 @@ export default function AutoCheckinPage() {
 
   const sendNotification = useCallback((title: string, body: string, tag: string) => {
     if (notifPermission === 'granted') {
-      try { new Notification(title, { body, icon: '/favicon.ico', tag }); } catch {}
+      try { new Notification(title, { body, icon: '/pwa-192x192.png', tag }); } catch {}
     }
   }, [notifPermission]);
 

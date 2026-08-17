@@ -12,10 +12,17 @@ import {
 import { doc, getDoc, setDoc, collection, query, where, getDocs, updateDoc } from 'firebase/firestore';
 import { auth, db } from '../utils/firebase';
 import { useI18n } from '../i18n';
-import { UserRole, EmpresaAdmin } from '../types';
+import { UserRole, EmpresaAdmin, Empresa } from '../types';
 
 // Super admin is now determined by the /super_admins/{uid} collection in Firestore
 // instead of a hardcoded email. Create a document with { ativo: true } for each super admin.
+
+// Debug logging is dev-only: Vite strips the `if (import.meta.env.DEV)` branch from the
+// production bundle, so the internal role-resolution trace never ships to real users.
+const DEBUG_AUTH = import.meta.env.DEV;
+const debugLog = (...args: unknown[]) => {
+  if (DEBUG_AUTH) console.log(...args);
+};
 
 interface AuthContextType {
   user: FirebaseUser | null;
@@ -24,11 +31,19 @@ interface AuthContextType {
   isEmpresaAdmin: boolean;
   userRole: UserRole | null;
   empresaAdmin: EmpresaAdmin | null;
+  /** Doc da empresa do admin logado — carregado à parte porque as Firestore rules só
+   *  liberam a leitura do próprio doc (ver firestore.rules). Usado para aplicar limites
+   *  de plano (src/data/saasData.ts). Null para super_admin ou enquanto carrega. */
+  empresa: Empresa | null;
   accessError: string | null;
+  /** ID da empresa quando a mesma conta tem cadastro de funcionário E de trabalhador
+   *  avulso — o app prioriza o modo avulso, então usamos isso para avisar a pessoa em vez
+   *  de simplesmente esconder o acesso à empresa. Null quando não há conflito. */
+  roleConflict: string | null;
   login: (email: string, password: string) => Promise<void>;
   register: (email: string, password: string) => Promise<void>;
   registerWorker: (email: string, password: string, name: string) => Promise<void>;
-  loginWithGoogle: () => Promise<void>;
+  loginWithGoogle: (autoCreateWorker?: boolean) => Promise<void>;
   loginWithApple: () => Promise<void>;
   logout: () => Promise<void>;
   clearAccessError: () => void;
@@ -36,13 +51,46 @@ interface AuthContextType {
 
 const AuthContext = createContext<AuthContextType | null>(null);
 
+// Garante que /funcionario_links/{uid} exista para o usuário logado. As Firestore rules
+// exigem essa ligação para que um funcionário liste os dados da própria empresa (veja
+// firestore.rules), já que o ID do documento em /funcionarios nem sempre é igual ao uid.
+// Idempotente: não faz nada se o vínculo já existir.
+async function ensureFuncionarioLink(uid: string, funcionarioId: string, empresaId?: string) {
+  if (!empresaId) return;
+  try {
+    const linkRef = doc(db, 'funcionario_links', uid);
+    const linkSnap = await getDoc(linkRef);
+    if (!linkSnap.exists()) {
+      await setDoc(linkRef, { funcionario_id: funcionarioId, empresa_id: empresaId });
+    }
+  } catch (e) {
+    console.warn('[Auth] Failed to create funcionario_links doc:', e);
+  }
+}
+
 export function AuthProvider({ children }: { children: ReactNode }) {
   const { t } = useI18n();
   const [user, setUser] = useState<FirebaseUser | null>(null);
   const [loading, setLoading] = useState(true);
   const [userRole, setUserRole] = useState<UserRole | null>(null);
   const [empresaAdmin, setEmpresaAdmin] = useState<EmpresaAdmin | null>(null);
+  const [empresa, setEmpresa] = useState<Empresa | null>(null);
   const [accessError, setAccessError] = useState<string | null>(null);
+  const [roleConflict, setRoleConflict] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!empresaAdmin?.empresa_id) {
+      setEmpresa(null);
+      return;
+    }
+    let cancelled = false;
+    getDoc(doc(db, 'empresas', empresaAdmin.empresa_id))
+      .then((snap) => {
+        if (!cancelled) setEmpresa(snap.exists() ? ({ id: snap.id, ...snap.data() } as Empresa) : null);
+      })
+      .catch((e) => console.warn('[Auth] Failed to load empresa doc:', e));
+    return () => { cancelled = true; };
+  }, [empresaAdmin?.empresa_id]);
 
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, async (firebaseUser) => {
@@ -60,18 +108,19 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const loadUserRole = async (firebaseUser: FirebaseUser): Promise<UserRole> => {
-    console.log(`[Auth] loadUserRole start for ${firebaseUser.email} (uid: ${firebaseUser.uid})`);
+    setRoleConflict(null);
+    debugLog(`[Auth] loadUserRole start for ${firebaseUser.email} (uid: ${firebaseUser.uid})`);
 
     // 1. Check super_admins collection by UID
     let hasSuperAdminDoc = false;
     try {
       const superAdminDoc = await getDoc(doc(db, 'super_admins', firebaseUser.uid));
       if (superAdminDoc.exists() && superAdminDoc.data().ativo === true) {
-        console.log('[Auth] Step 1: Found active super_admins doc → super_admin');
+        debugLog('[Auth] Step 1: Found active super_admins doc → super_admin');
         return 'super_admin';
       }
       hasSuperAdminDoc = superAdminDoc.exists();
-      console.log(`[Auth] Step 1: super_admins exists=${superAdminDoc.exists()}, hasSuperAdminDoc=${hasSuperAdminDoc}`);
+      debugLog(`[Auth] Step 1: super_admins exists=${superAdminDoc.exists()}, hasSuperAdminDoc=${hasSuperAdminDoc}`);
     } catch (e) {
       console.warn('[Auth] Step 1: super_admins read error:', e);
     }
@@ -79,7 +128,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     // 2. Check empresa_admins by UID
     try {
       const adminDoc = await getDoc(doc(db, 'empresa_admins', firebaseUser.uid));
-      console.log(`[Auth] Step 2: empresa_admins UID exists=${adminDoc.exists()}`);
+      debugLog(`[Auth] Step 2: empresa_admins UID exists=${adminDoc.exists()}`);
       if (adminDoc.exists()) {
         const data = adminDoc.data() as EmpresaAdmin;
         if (data.ativo) {
@@ -103,7 +152,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         where('email', '==', normalizedEmail)
       );
       const adminSnap = await getDocs(adminEmailQuery);
-      console.log(`[Auth] Step 3: empresa_admins email query empty=${adminSnap.empty}`);
+      debugLog(`[Auth] Step 3: empresa_admins email query empty=${adminSnap.empty}`);
       if (!adminSnap.empty) {
         const adminData = adminSnap.docs[0].data() as EmpresaAdmin;
         if (adminData.ativo) {
@@ -127,16 +176,29 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         where('email', '==', normalizedEmail)
       );
       const userSnap = await getDocs(userQuery);
-      console.log(`[Auth] Step 4: funcionarios email query empty=${userSnap.empty}, count=${userSnap.size}`);
+      debugLog(`[Auth] Step 4: funcionarios email query empty=${userSnap.empty}, count=${userSnap.size}`);
       if (!userSnap.empty) {
         const funcDoc = userSnap.docs[0];
         const funcData = funcDoc.data();
-        console.log(`[Auth] Step 4: found func doc id=${funcDoc.id}, status=${funcData.status}, email=${funcData.email}`);
+        debugLog(`[Auth] Step 4: found func doc id=${funcDoc.id}, status=${funcData.status}, email=${funcData.email}`);
         const trabalhadorDoc = await getDoc(doc(db, 'trabalhadores', firebaseUser.uid));
         if (trabalhadorDoc.exists()) {
+          // Mesma conta tem cadastro de funcionário (B2B) e de trabalhador avulso (B2C).
+          // Hoje o modo avulso ganha prioridade silenciosamente; expomos o conflito para
+          // que a UI possa avisar a pessoa em vez de simplesmente esconder o acesso à empresa.
+          if (funcData.status === 'Ativo') {
+            const empresaIdConflito = String(funcData.empresa_id || '');
+            setRoleConflict(empresaIdConflito);
+            // O dashboard do trabalhador avulso vive numa árvore de contexto separada
+            // (WorkerAuthProvider), então guardamos aqui também para que ele possa avisar
+            // a pessoa sem precisar duplicar essa lógica de detecção.
+            sessionStorage.setItem('ponto_role_conflict_empresa_id', empresaIdConflito);
+            await ensureFuncionarioLink(firebaseUser.uid, funcDoc.id, funcData.empresa_id);
+          }
           return 'trabalhador_avulso';
         }
         if (funcData.status === 'Ativo') {
+          await ensureFuncionarioLink(firebaseUser.uid, funcDoc.id, funcData.empresa_id);
           return 'funcionario';
         } else {
           setAccessError(t('auth.registrationDisabled'));
@@ -151,8 +213,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       );
       const uidSnap = await getDocs(uidQuery);
       if (!uidSnap.empty) {
-        const funcData = uidSnap.docs[0].data();
+        const funcDocByUid = uidSnap.docs[0];
+        const funcData = funcDocByUid.data();
         if (funcData.status === 'Ativo') {
+          await ensureFuncionarioLink(firebaseUser.uid, funcDocByUid.id, funcData.empresa_id);
           return 'funcionario';
         }
       }
@@ -167,7 +231,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         await new Promise(r => setTimeout(r, 1500));
         trabalhadorDoc = await getDoc(doc(db, 'trabalhadores', firebaseUser.uid));
       }
-      console.log(`[Auth] Step 5: trabalhadores UID exists=${trabalhadorDoc.exists()}`);
+      debugLog(`[Auth] Step 5: trabalhadores UID exists=${trabalhadorDoc.exists()}`);
       if (trabalhadorDoc.exists()) {
         return 'trabalhador_avulso';
       }
@@ -212,21 +276,26 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             where('email', '==', normalizedEmail)
           );
           const funcSnap2 = await getDocs(funcQuery2);
+          let claimedFuncionarioId: string;
+          let claimedEmpresaId: string = inviteData.empresa_id || '';
           if (!funcSnap2.empty) {
+            claimedFuncionarioId = funcSnap2.docs[0].id;
+            claimedEmpresaId = funcSnap2.docs[0].data().empresa_id || claimedEmpresaId;
             await updateDoc(funcSnap2.docs[0].ref, { status: 'Ativo', email: normalizedEmail, uid: firebaseUser.uid });
           } else {
             // No matching funcionario — create one from invitation data
-            const newFuncId = `invite_${firebaseUser.uid.substring(0, 8)}`;
-            await setDoc(doc(db, 'funcionarios', newFuncId), {
+            claimedFuncionarioId = `invite_${firebaseUser.uid.substring(0, 8)}`;
+            await setDoc(doc(db, 'funcionarios', claimedFuncionarioId), {
               uid: firebaseUser.uid,
               nome: inviteData.nome || normalizedEmail.split('@')[0],
               cargo: 'Funcionário',
               email: normalizedEmail,
-              empresa_id: inviteData.empresa_id || '',
+              empresa_id: claimedEmpresaId,
               status: 'Ativo',
             });
           }
           await updateDoc(inviteDoc.ref, { status: 'used', used_at: new Date().toISOString() });
+          await ensureFuncionarioLink(firebaseUser.uid, claimedFuncionarioId, claimedEmpresaId);
           return 'funcionario';
         }
       }
@@ -247,21 +316,25 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             where('email', '==', normalizedEmail)
           );
           const funcCheckSnap = await getDocs(funcCheck);
+          let usedFuncionarioId: string;
+          let usedEmpresaId: string = usedInvite.empresa_id || '';
           if (funcCheckSnap.empty) {
             // Create funcionario from used invitation
-            const newFuncId = `invite_${firebaseUser.uid.substring(0, 8)}`;
-            await setDoc(doc(db, 'funcionarios', newFuncId), {
+            usedFuncionarioId = `invite_${firebaseUser.uid.substring(0, 8)}`;
+            await setDoc(doc(db, 'funcionarios', usedFuncionarioId), {
               uid: firebaseUser.uid,
               nome: usedInvite.nome || normalizedEmail.split('@')[0],
               cargo: 'Funcionário',
               email: normalizedEmail,
-              empresa_id: usedInvite.empresa_id || '',
+              empresa_id: usedEmpresaId,
               status: 'Ativo',
             });
           } else {
             // Ensure uid and email are set on existing doc
             const existingDoc = funcCheckSnap.docs[0];
             const existingData = existingDoc.data();
+            usedFuncionarioId = existingDoc.id;
+            usedEmpresaId = existingData.empresa_id || usedEmpresaId;
             const updates: Record<string, unknown> = {};
             if (!existingData.email) updates.email = normalizedEmail;
             if (!existingData.uid) updates.uid = firebaseUser.uid;
@@ -270,6 +343,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
               await updateDoc(existingDoc.ref, updates);
             }
           }
+          await ensureFuncionarioLink(firebaseUser.uid, usedFuncionarioId, usedEmpresaId);
           return 'funcionario';
         }
         if (usedInvite.role === 'empresa_admin') {
@@ -287,9 +361,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         const configDoc = await getDoc(configRef);
         if (configDoc.exists()) {
           const emails: string[] = configDoc.data().emails || [];
-          console.log(`[Auth] Step 7: config/super_admin_emails exists, emails=${JSON.stringify(emails)}, hasSuperAdminDoc=${hasSuperAdminDoc}`);
+          debugLog(`[Auth] Step 7: config/super_admin_emails exists, emails=${JSON.stringify(emails)}, hasSuperAdminDoc=${hasSuperAdminDoc}`);
           if (emails.includes(firebaseUser.email) && !hasSuperAdminDoc) {
-            console.log(`[Auth] Step 7: CREATING super_admins doc for ${firebaseUser.email}`);
+            debugLog(`[Auth] Step 7: CREATING super_admins doc for ${firebaseUser.email}`);
             await setDoc(doc(db, 'super_admins', firebaseUser.uid), {
               email: firebaseUser.email,
               ativo: true,
@@ -298,7 +372,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             return 'super_admin';
           }
         } else {
-          console.log('[Auth] Step 7: config/super_admin_emails does NOT exist — skipping bootstrap');
+          debugLog('[Auth] Step 7: config/super_admin_emails does NOT exist — skipping bootstrap');
         }
       } catch (e) {
         console.error('[Auth] Step 7: Bootstrap error:', e);
@@ -311,20 +385,26 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     sessionStorage.removeItem('ponto_auth_intent');
 
     if (authIntent === 'trabalhador') {
-      console.log('[Auth] Intent is trabalhador — creating free worker profile');
+      debugLog('[Auth] Intent is trabalhador — creating free worker profile');
       try {
         const trabajhadorRef = doc(db, 'trabalhadores', firebaseUser.uid);
         const trabajhadorSnap = await getDoc(trabajhadorRef);
         if (!trabajhadorSnap.exists()) {
+          const agora = new Date().toISOString();
           await setDoc(trabajhadorRef, {
+            id: firebaseUser.uid,
             uid: firebaseUser.uid,
             email: firebaseUser.email,
             nome: firebaseUser.displayName || firebaseUser.email?.split('@')[0] || 'Trabalhador',
+            profissao: 'Profissional',
+            valor_hora: 30,
             tipo: 'independente',
-            data_criacao: new Date().toISOString().split('T')[0],
+            data_criacao: agora.split('T')[0],
+            created_at: agora,
+            updated_at: agora,
             status: 'Ativo',
           });
-          console.log('[Auth] Auto-created trabalhadores doc');
+          debugLog('[Auth] Auto-created trabalhadores doc');
         }
         return 'trabalhador_avulso';
       } catch (e) {
@@ -333,7 +413,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
 
     // Se a intenção era Empresa ou Funcionário e o e-mail não possui autorização:
-    console.log('[Auth] Email not registered in authorized collections — denying access');
+    debugLog('[Auth] Email not registered in authorized collections — denying access');
     setAccessError(t('auth.emailNotRegistered'));
     await signOut(auth);
     return 'none';
@@ -356,12 +436,22 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setAccessError(null);
     const normalizedEmail = email.trim().toLowerCase();
     const userCredential = await createUserWithEmailAndPassword(auth, normalizedEmail, password);
+    const agora = new Date().toISOString();
+    // Mesmo formato de src/hooks/useWorkerAuth.tsx (id/profissao/valor_hora/created_at) —
+    // essa tela não pergunta profissão/valor-hora no cadastro rápido, então usa os mesmos
+    // padrões do auto-cadastro via Google (ver loginWithGoogle abaixo). Sem esses campos,
+    // o dashboard do trabalhador (useWorkerData.ts) calcula ganho_estimado sempre como 0.
     await setDoc(doc(db, 'trabalhadores', userCredential.user.uid), {
+      id: userCredential.user.uid,
       uid: userCredential.user.uid,
       email: normalizedEmail,
       nome: name,
+      profissao: 'Profissional',
+      valor_hora: 30,
       tipo: 'independente',
-      data_criacao: new Date().toISOString().split('T')[0],
+      data_criacao: agora.split('T')[0],
+      created_at: agora,
+      updated_at: agora,
       status: 'Ativo',
     });
   };
@@ -381,12 +471,18 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         const adminQuery = await getDocs(query(collection(db, 'empresa_admins'), where('email', '==', normalizedEmail)));
         const funcQuery = await getDocs(query(collection(db, 'funcionarios'), where('email', '==', normalizedEmail)));
         if (adminQuery.empty && funcQuery.empty) {
+          const agora = new Date().toISOString();
           const trabalhadorData = {
+            id: cred.user.uid,
             uid: cred.user.uid,
             email: normalizedEmail,
             nome: cred.user.displayName || cred.user.email?.split('@')[0] || 'Trabalhador',
+            profissao: 'Profissional',
+            valor_hora: 30,
             tipo: 'independente',
-            data_criacao: new Date().toISOString().split('T')[0],
+            data_criacao: agora.split('T')[0],
+            created_at: agora,
+            updated_at: agora,
             status: 'Ativo',
           };
           await setDoc(doc(db, 'trabalhadores', cred.user.uid), trabalhadorData);
@@ -407,13 +503,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     await signOut(auth);
     setUserRole(null);
     setEmpresaAdmin(null);
+    setEmpresa(null);
     setAccessError(null);
+    setRoleConflict(null);
   };
 
   const clearAccessError = () => setAccessError(null);
 
   return (
-    <AuthContext.Provider value={{ user, loading, isSuperAdmin, isEmpresaAdmin, userRole, empresaAdmin, accessError, login, register, registerWorker, loginWithGoogle, loginWithApple, logout, clearAccessError }}>
+    <AuthContext.Provider value={{ user, loading, isSuperAdmin, isEmpresaAdmin, userRole, empresaAdmin, empresa, accessError, roleConflict, login, register, registerWorker, loginWithGoogle, loginWithApple, logout, clearAccessError }}>
       {children}
     </AuthContext.Provider>
   );

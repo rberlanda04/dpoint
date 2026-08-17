@@ -27,6 +27,16 @@ export default function WorkerDashboard() {
   const { trabalhador, logout } = useWorkerAuth();
   const { obras, sessoes, getStats, getHorasUltimos30Dias, getGanhosPorSemana, getDistribuicaoPorObra, getResumoDiario, loading, error, refresh } = useWorkerData(trabalhador?.id || null);
 
+  // Mesma conta também está cadastrada como funcionário de uma empresa (ver useAuth.tsx) —
+  // avisamos em vez de esconder silenciosamente o acesso ao modo empresa.
+  const [roleConflictNotice, setRoleConflictNotice] = useState(
+    () => sessionStorage.getItem('ponto_role_conflict_empresa_id')
+  );
+  const dismissRoleConflict = () => {
+    sessionStorage.removeItem('ponto_role_conflict_empresa_id');
+    setRoleConflictNotice(null);
+  };
+
   const hoje = new Date().toISOString().split('T')[0];
   const resumoHoje = getResumoDiario(hoje);
   const stats = getStats();
@@ -70,6 +80,21 @@ export default function WorkerDashboard() {
 
   return (
     <div className="p-6 lg:p-8">
+      {roleConflictNotice && (
+        <div className="mb-4 flex items-start gap-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
+          <Shield className="w-4 h-4 mt-0.5 flex-none" />
+          <div className="flex-1">
+            Este e-mail também está cadastrado como funcionário de uma empresa. Você está vendo seu perfil de trabalhador avulso agora — para acessar o modo empresa, saia e entre novamente escolhendo a opção "Funcionário".
+          </div>
+          <button
+            onClick={dismissRoleConflict}
+            aria-label="Dispensar aviso"
+            className="text-amber-500 hover:text-amber-700 flex-none border-0 bg-transparent cursor-pointer"
+          >
+            ×
+          </button>
+        </div>
+      )}
       <PageHeader
         title={t('worker.dash.hoje')}
         subtitle={t('worker.dash.streak', { streak: stats.streak })}

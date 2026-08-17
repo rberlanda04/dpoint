@@ -1,115 +1,102 @@
-import React, { useState, useEffect } from 'react';
-import { Plus, Share2, Copy, CheckCircle, Calendar, BarChart3, TrendingUp, Loader2, AlertTriangle, Trash2 } from 'lucide-react';
-import { Card, Button, Badge, EmptyState, SearchInput } from '../../components/ui';
+import React, { useState, useRef, useCallback } from 'react';
+import { Share2, Copy, CheckCircle, Calendar, BarChart3, Loader2, AlertTriangle, Trash2, Download, Eye } from 'lucide-react';
+import { Card, Button, EmptyState } from '../../components/ui';
 import PageHeader from '../../components/layouts/PageHeader';
+import AchievementCard from '../../components/worker/AchievementCard';
 import { useWorkerAuth } from '../../hooks/useWorkerAuth';
 import { useWorkerData } from '../../hooks/useWorkerData';
-import { useI18n } from '../../i18n';
 import { Compartilhamento } from '../../types';
 import { dataService } from '../../utils/gasClient';
 import { generateId } from '../../utils/crypto';
 
-const TIPOS_COMPARTILHAMENTO = [
-  { value: 'resumo_semanal', label: 'Semanal', icon: Calendar, period: 'week' },
-  { value: 'resumo_mensal', label: 'Mensal', icon: BarChart3, period: 'month' },
-  { value: 'conquista', label: 'Conquista', icon: TrendingUp, period: 'all' },
-] as const;
+type Periodo = 'semanal' | 'mensal';
 
 export default function WorkerCompartilharPage() {
-  const { t } = useI18n();
   const { trabalhador } = useWorkerAuth();
-  const { sessoes, obras, getStats, getResumoDiario, refresh } = useWorkerData(trabalhador?.id || null);
-  const [compartilhamentos, setCompartilhamentos] = useState<Compartilhamento[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [generating, setGenerating] = useState<string | null>(null);
+  const { getStats, compartilhamentos, refresh } = useWorkerData(trabalhador?.id || null);
+  const [periodo, setPeriodo] = useState<Periodo>('mensal');
+  const [generating, setGenerating] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [error, setError] = useState('');
-  const [search, setSearch] = useState('');
+  const [preview, setPreview] = useState(true);
+  const cardRef = useRef<HTMLDivElement>(null);
 
-  useEffect(() => {
-    if (trabalhador) {
-      dataService.loadCompartilhamentos(trabalhador.id).then(setCompartilhamentos).finally(() => setLoading(false));
-    }
-  }, [trabalhador]);
+  const stats = getStats();
 
-  const handleGenerate = async (tipo: string) => {
+  const handleGenerate = async () => {
     if (!trabalhador) return;
-    setGenerating(tipo);
+    setGenerating(true);
     setError('');
 
     try {
-      const stats = getStats();
-      let conteudo: Record<string, any> = {};
-
-      if (tipo === 'resumo_semanal') {
-        conteudo = {
-          periodo: 'Semana',
-          horas: Math.round(stats.horasSemana * 100) / 100,
-          ganho: stats.ganhoSemana,
-          diasTrabalhados: stats.diasTrabalhados,
-        };
-      } else if (tipo === 'resumo_mensal') {
-        conteudo = {
-          periodo: 'Mês',
-          horas: Math.round(stats.horasMes * 100) / 100,
-          ganho: stats.ganhoMes,
-          diasTrabalhados: stats.diasTrabalhados,
-        };
-      } else {
-        conteudo = {
-          periodo: 'Conquista',
-          streak: stats.streak,
-          totalHoras: Math.round(stats.horasMes * 100) / 100,
-          totalGanho: stats.ganhoMes,
-        };
-      }
+      const conteudo = {
+        profissao: trabalhador.profissao,
+        nome: trabalhador.nome,
+        periodo,
+        horasMes: Math.round(stats.horasMes * 100) / 100,
+        horasSemana: Math.round(stats.horasSemana * 100) / 100,
+        streak: stats.streak,
+        diasTrabalhados: stats.diasTrabalhados,
+      };
 
       const compartilhamento: Compartilhamento = {
         id: generateId('comp'),
         trabalhador_id: trabalhador.id,
-        tipo: tipo as any,
+        tipo: 'conquista',
         conteudo,
         created_at: new Date().toISOString(),
       };
 
       await dataService.saveCompartilhamento(compartilhamento);
-      setCompartilhamentos(prev => [compartilhamento, ...prev]);
       await refresh();
     } catch (err) {
       console.error('Erro ao gerar compartilhamento:', err);
-      setError(t('worker.compartilhar.erroGerar'));
+      setError('Erro ao gerar compartilhamento. Tente novamente.');
     }
-    setGenerating(null);
+    setGenerating(false);
   };
 
-  const handleDelete = async (id: string) => {
-    try {
-      await dataService.deleteCompartilhamento(id);
-      setCompartilhamentos(prev => prev.filter(c => c.id !== id));
-    } catch (err) {
-      console.error('Erro ao excluir compartilhamento:', err);
-    }
-  };
-
-  const copyLink = (compartilhamento: Compartilhamento) => {
+  const handleCopyLink = useCallback((compartilhamento: Compartilhamento) => {
     const link = `${window.location.origin}/worker/compartilhar/${compartilhamento.id}`;
     navigator.clipboard.writeText(link);
     setCopiedId(compartilhamento.id);
     setTimeout(() => setCopiedId(null), 2000);
-  };
+  }, []);
 
-  const filtered = compartilhamentos.filter(c =>
-    c.tipo?.toLowerCase().includes(search.toLowerCase()) ||
-    c.conteudo?.periodo?.toLowerCase().includes(search.toLowerCase())
-  );
+  const handleDownload = useCallback(async () => {
+    if (!cardRef.current) return;
+    try {
+      const { toPng } = await import('html-to-image');
+      const dataUrl = await toPng(cardRef.current, {
+        pixelRatio: 2,
+        backgroundColor: '#0f172a',
+      });
+      const link = document.createElement('a');
+      link.download = `dpoint-conquista-${periodo}-${new Date().toISOString().split('T')[0]}.png`;
+      link.href = dataUrl;
+      link.click();
+    } catch (err) {
+      console.error('Erro ao baixar imagem:', err);
+      setError('Erro ao baixar imagem. Tente novamente.');
+    }
+  }, [periodo]);
+
+  const handleDelete = async (id: string) => {
+    try {
+      await dataService.deleteCompartilhamento(id);
+      await refresh();
+    } catch (err) {
+      console.error('Erro ao excluir compartilhamento:', err);
+    }
+  };
 
   if (!trabalhador) {
     return (
       <div className="p-6 lg:p-8">
         <EmptyState
           icon={<Share2 className="w-8 h-8" />}
-          title={t('worker.compartilhar.nadaParaCompartilhar')}
-          description={t('worker.compartilhar.nadaParaCompartilharDesc')}
+          title="Nada para compartilhar"
+          description="Registre suas horas para gerar seu card de conquista."
         />
       </div>
     );
@@ -118,13 +105,8 @@ export default function WorkerCompartilharPage() {
   return (
     <div className="p-6 lg:p-8">
       <PageHeader
-        title={t('worker.compartilhar.title')}
-        subtitle={t('worker.compartilhar.subtitle')}
-        action={
-          <Button icon={<Plus className="w-4 h-4" />} onClick={() => {}} disabled={generating !== null}>
-            {t('worker.compartilhar.gerar')}
-          </Button>
-        }
+        title="Compartilhar Conquista"
+        subtitle="Gere um card visual com suas horas trabalhadas e compartilhe seu progresso."
       />
 
       {error && (
@@ -134,76 +116,129 @@ export default function WorkerCompartilharPage() {
         </div>
       )}
 
+      {/* Period selector */}
       <Card className="mb-6">
-        <h3 className="text-sm font-semibold text-slate-800 mb-3">{t('worker.compartilhar.tipo')}</h3>
-        <div className="grid sm:grid-cols-3 gap-3">
-          {TIPOS_COMPARTILHAMENTO.map(({ value, label, icon: Icon }) => (
+        <h3 className="text-sm font-semibold text-slate-800 mb-3">Período</h3>
+        <div className="grid grid-cols-2 gap-3">
+          {([
+            { value: 'semanal' as Periodo, label: 'Esta Semana', icon: Calendar, horas: stats.horasSemana },
+            { value: 'mensal' as Periodo, label: 'Este Mês', icon: BarChart3, horas: stats.horasMes },
+          ]).map(({ value, label, icon: Icon, horas }) => (
             <button
               key={value}
-              onClick={() => handleGenerate(value)}
-              disabled={generating !== null}
-              className="flex flex-col items-center gap-2 p-4 bg-white border border-slate-200 rounded-xl hover:border-indigo-300 hover:bg-indigo-50/30 transition-all text-center cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+              onClick={() => setPeriodo(value)}
+              className={`flex items-center gap-3 p-4 rounded-xl border transition-all cursor-pointer text-left ${
+                periodo === value
+                  ? 'border-indigo-300 bg-indigo-50/50 shadow-sm'
+                  : 'border-slate-200 bg-white hover:border-slate-300'
+              }`}
             >
-              {generating === value ? (
-                <Loader2 className="w-6 h-6 text-indigo-500 animate-spin" />
-              ) : (
-                <div className="w-10 h-10 rounded-xl bg-indigo-50 flex items-center justify-center">
-                  <Icon className="w-5 h-5 text-indigo-600" />
-                </div>
-              )}
-              <span className="text-sm font-medium text-slate-700">{label}</span>
+              <div className={`w-10 h-10 rounded-xl flex items-center justify-center ${
+                periodo === value ? 'bg-indigo-100 text-indigo-600' : 'bg-slate-100 text-slate-500'
+              }`}>
+                <Icon className="w-5 h-5" />
+              </div>
+              <div>
+                <p className="text-sm font-semibold text-slate-800">{label}</p>
+                <p className="text-xs text-slate-400">{Math.round(horas * 10) / 10}h registradas</p>
+              </div>
             </button>
           ))}
         </div>
       </Card>
 
-      <SearchInput value={search} onChange={setSearch} placeholder={t('worker.historico.search')} className="mb-6" />
+      {/* Preview */}
+      <Card className="mb-6">
+        <div className="flex items-center justify-between mb-4">
+          <h3 className="text-sm font-semibold text-slate-800">Preview do Card</h3>
+          <button
+            onClick={() => setPreview(!preview)}
+            className="flex items-center gap-1.5 text-xs font-medium text-slate-500 hover:text-slate-700 cursor-pointer border-0 bg-transparent"
+          >
+            <Eye className="w-3.5 h-3.5" />
+            {preview ? 'Ocultar' : 'Mostrar'}
+          </button>
+        </div>
 
-      {filtered.length === 0 ? (
-        <EmptyState
-          icon={<Share2 className="w-8 h-8" />}
-          title={t('worker.compartilhar.nadaParaCompartilhar')}
-          description={t('worker.compartilhar.nadaParaCompartilharDesc')}
-        />
-      ) : (
-        <div className="space-y-3">
-          {filtered.map((c) => (
-            <Card key={c.id} padding="sm" hover>
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-3">
-                  <div className="w-10 h-10 rounded-xl bg-amber-50 flex items-center justify-center">
-                    <Share2 className="w-5 h-5 text-amber-600" />
+        {preview && (
+          <div className="flex justify-center py-4 overflow-x-auto">
+            <AchievementCard
+              ref={cardRef}
+              profissao={trabalhador.profissao}
+              horasMes={stats.horasMes}
+              horasSemana={stats.horasSemana}
+              streak={stats.streak}
+              diasTrabalhados={stats.diasTrabalhados}
+              periodo={periodo}
+              nome={trabalhador.nome}
+            />
+          </div>
+        )}
+
+        <div className="flex gap-3 mt-4">
+          <Button
+            onClick={handleGenerate}
+            disabled={generating}
+            className="flex-1"
+            icon={generating ? <Loader2 className="w-4 h-4 animate-spin" /> : <Share2 className="w-4 h-4" />}
+          >
+            {generating ? 'Gerando...' : 'Gerar Link de Compartilhamento'}
+          </Button>
+          <Button
+            onClick={handleDownload}
+            variant="secondary"
+            icon={<Download className="w-4 h-4" />}
+          >
+            Baixar PNG
+          </Button>
+        </div>
+      </Card>
+
+      {/* Shared links list */}
+      {compartilhamentos.length > 0 && (
+        <Card>
+          <h3 className="text-sm font-semibold text-slate-800 mb-3">Links Gerados</h3>
+          <div className="space-y-2">
+            {compartilhamentos.map((c) => (
+              <div key={c.id} className="flex items-center justify-between p-3 bg-slate-50 rounded-xl border border-slate-100">
+                <div className="flex items-center gap-3 min-w-0">
+                  <div className="w-9 h-9 rounded-lg bg-indigo-50 flex items-center justify-center shrink-0">
+                    <Share2 className="w-4 h-4 text-indigo-600" />
                   </div>
-                  <div>
-                    <p className="text-sm font-semibold text-slate-800">
-                      {c.tipo === 'resumo_semanal' ? t('worker.compartilhar.semana') :
-                       c.tipo === 'resumo_mensal' ? t('worker.compartilhar.mes') :
-                       t('worker.compartilhar.conquista')}
+                  <div className="min-w-0">
+                    <p className="text-sm font-medium text-slate-700 truncate">
+                      {c.conteudo?.periodo === 'semanal' ? 'Semanal' : 'Mensal'}
                     </p>
                     <p className="text-xs text-slate-400">
                       {new Date(c.created_at).toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit', year: 'numeric' })}
+                      {' · '}
+                      {c.conteudo?.horasMes || c.conteudo?.horasSemana || 0}h
                     </p>
                   </div>
                 </div>
-                <div className="flex items-center gap-2">
+                <div className="flex items-center gap-1.5 shrink-0">
                   <button
-                    onClick={() => copyLink(c)}
-                    className="p-1.5 rounded-lg hover:bg-slate-100 cursor-pointer border-0 bg-transparent"
-                    title={t('worker.compartilhar.copiarLink')}
+                    onClick={() => handleCopyLink(c)}
+                    className="p-2 rounded-lg hover:bg-slate-200 cursor-pointer border-0 bg-transparent transition-colors"
+                    title="Copiar link"
                   >
-                    {copiedId === c.id ? <CheckCircle className="w-4 h-4 text-emerald-500" /> : <Copy className="w-4 h-4 text-slate-500" />}
+                    {copiedId === c.id
+                      ? <CheckCircle className="w-4 h-4 text-emerald-500" />
+                      : <Copy className="w-4 h-4 text-slate-500" />
+                    }
                   </button>
                   <button
                     onClick={() => handleDelete(c.id)}
-                    className="p-1.5 rounded-lg hover:bg-red-50 text-red-400 cursor-pointer border-0 bg-transparent"
+                    className="p-2 rounded-lg hover:bg-red-50 text-red-400 hover:text-red-600 cursor-pointer border-0 bg-transparent transition-colors"
+                    title="Excluir"
                   >
                     <Trash2 className="w-4 h-4" />
                   </button>
                 </div>
               </div>
-            </Card>
-          ))}
-        </div>
+            ))}
+          </div>
+        </Card>
       )}
     </div>
   );

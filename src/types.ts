@@ -130,6 +130,7 @@ export interface Invitation {
 export interface TrabalhadorAvulso {
   id: string;              // Firebase UID
   nome: string;
+  email?: string;
   foto_url?: string;
   profissao: string;       // ex: "Pedreiro", "Eletricista", "Pintor"
   valor_hora: number;      // média de pagamento por hora

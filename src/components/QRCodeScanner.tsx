@@ -97,7 +97,7 @@ export default function QRCodeScanner({ onScan, onClose }: QRCodeScannerProps) {
   }, [onScan, stopCamera]);
 
   return (
-    <div className="fixed inset-0 bg-black z-50 flex flex-col">
+    <div role="dialog" aria-modal="true" aria-label={t('scanner.title')} className="fixed inset-0 bg-black z-50 flex flex-col">
       {/* Header */}
       <div className="bg-black/80 px-4 py-3 flex items-center justify-between z-10">
         <div className="flex items-center gap-2">
@@ -106,6 +106,7 @@ export default function QRCodeScanner({ onScan, onClose }: QRCodeScannerProps) {
         </div>
         <button
           onClick={() => { stopCamera(); onClose(); }}
+          aria-label={t('common.cancel')}
           className="p-2 rounded-lg bg-white/10 hover:bg-white/20 cursor-pointer border-0"
         >
           <X className="w-5 h-5 text-white" />

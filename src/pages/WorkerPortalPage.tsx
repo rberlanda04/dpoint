@@ -9,7 +9,6 @@ import {
   BarChart3,
   Wallet,
   Download,
-  Mail,
   CheckCircle2,
   Users,
   Settings,
@@ -32,9 +31,9 @@ import {
   Flame,
   Award,
   Sparkles,
-  Check,
-  Send,
-  Timer
+  Timer,
+  Trophy,
+  AlertTriangle
 } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import Logo from '../components/Logo';
@@ -76,6 +75,10 @@ interface ActiveShift {
   lastPauseStart?: string;
   description: string;
   locationName: string;
+  // Só true quando o navegador conseguiu capturar a posição GPS ao iniciar o turno — não é
+  // uma validação de geofence de verdade (não há site cadastrado pra comparar), apenas se
+  // houve localização registrada ou não. Usado para não exibir "GPS OK" em turnos sem GPS.
+  gpsCaptured?: boolean;
 }
 
 export default function WorkerPortalPage() {
@@ -87,10 +90,6 @@ export default function WorkerPortalPage() {
   const [activeTab, setActiveTab] = useState<'tracker' | 'dashboard' | 'history' | 'share' | 'config'>('tracker');
   const [entries, setEntries] = useState<HourEntry[]>([]);
   const [loading, setLoading] = useState(true);
-  const [showShareModal, setShowShareModal] = useState(false);
-  const [selectedEntryToShare, setSelectedEntryToShare] = useState<HourEntry | null>(null);
-  const [shareEmail, setShareEmail] = useState('');
-  const [copied, setCopied] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<HourEntry | null>(null);
 
   // Active shift (Strava-style live tracker with persistent state)
@@ -133,6 +132,17 @@ export default function WorkerPortalPage() {
     localStorage.setItem('dpoint_worker_config', JSON.stringify(earningsConfig));
   }, [earningsConfig]);
 
+  // Espelha os turnos concluídos no cache local a cada mudança — sem isso, um turno recém
+  // finalizado (ou o histórico do Modo Visitante, que não tem Firestore) some ao recarregar
+  // a página antes do próximo fetch bem-sucedido.
+  useEffect(() => {
+    if (loading) return;
+    localStorage.setItem(
+      user ? `dpoint_worker_entries_${user.uid}` : 'dpoint_worker_entries_guest',
+      JSON.stringify(entries)
+    );
+  }, [entries, user, loading]);
+
   // Persistent Timer ticks & state sync
   useEffect(() => {
     if (!activeShift) {
@@ -168,9 +178,24 @@ export default function WorkerPortalPage() {
     };
   }, [activeShift]);
 
-  // Load entries from Firestore or LocalStorage
+  // Chave de cache local por conta — evita misturar turnos de contas diferentes no mesmo
+  // dispositivo, e cobre o Modo Visitante (sem `user`) com sua própria chave.
+  const entriesCacheKey = user ? `dpoint_worker_entries_${user.uid}` : 'dpoint_worker_entries_guest';
+
+  // Load entries from Firestore (or from o cache local do Modo Visitante)
   useEffect(() => {
-    if (!user) return;
+    if (!user) {
+      // Modo Visitante: nunca há Firestore pra consultar, então os turnos concluídos só
+      // existem no cache local deste dispositivo.
+      try {
+        const cached = localStorage.getItem(entriesCacheKey);
+        setEntries(cached ? JSON.parse(cached) : []);
+      } catch {
+        setEntries([]);
+      }
+      setLoading(false);
+      return;
+    }
     const loadEntries = async () => {
       try {
         const { collection, query, where, getDocs, orderBy } = await import('firebase/firestore');
@@ -198,34 +223,23 @@ export default function WorkerPortalPage() {
         loaded.sort((a, b) => new Date(b.date + 'T' + (b.checkIn || '00:00')).getTime() - new Date(a.date + 'T' + (a.checkIn || '00:00')).getTime());
         setEntries(loaded);
       } catch (err) {
-        // Fallback to demo local entries
-        const demo: HourEntry[] = [
-          {
-            id: 'e1',
-            date: new Date().toISOString().split('T')[0],
-            checkIn: '08:00',
-            checkOut: '17:00',
-            hours: 8,
-            earnings: 8 * earningsConfig.hourlyRate,
-            description: 'Instalação elétrica e vistoria de canteiro',
-            projectName: earningsConfig.projectName,
-            locationName: 'Obra Central',
-            withinGeofence: true,
-          },
-          {
-            id: 'e2',
-            date: new Date(Date.now() - 86400000).toISOString().split('T')[0],
-            checkIn: '08:15',
-            checkOut: '16:45',
-            hours: 7.5,
-            earnings: 7.5 * earningsConfig.hourlyRate,
-            description: 'Montagem de estruturas e pintura',
-            projectName: earningsConfig.projectName,
-            locationName: 'Canteiro Norte',
-            withinGeofence: true,
-          },
-        ];
-        setEntries(demo);
+        // Não mostra dados fabricados como se fossem reais — isso enganaria o trabalhador
+        // sobre suas próprias horas e ganhos. Em caso de falha, cai pro cache local (se
+        // existir) com aviso, ou lista vazia com erro — nunca dados de demonstração.
+        console.error('Erro ao carregar turnos do Firestore:', err);
+        try {
+          const cached = localStorage.getItem(entriesCacheKey);
+          if (cached) {
+            setEntries(JSON.parse(cached));
+            toast.warning('Não foi possível sincronizar com a nuvem. Mostrando os últimos dados salvos neste dispositivo.');
+          } else {
+            setEntries([]);
+            toast.error('Não foi possível carregar seus turnos. Verifique sua conexão e tente novamente.');
+          }
+        } catch {
+          setEntries([]);
+          toast.error('Não foi possível carregar seus turnos. Verifique sua conexão e tente novamente.');
+        }
       } finally {
         setLoading(false);
       }
@@ -251,12 +265,13 @@ export default function WorkerPortalPage() {
             startTime: now,
             isPaused: false,
             pausedTimeMs: 0,
-            description: shiftDescription || 'Turno em campo (GPS Auditado)',
+            description: shiftDescription || 'Turno em campo (GPS registrado)',
             locationName: gpsLoc,
+            gpsCaptured: true,
           };
           setActiveShift(newShift);
           localStorage.setItem('dpoint_active_shift', JSON.stringify(newShift));
-          toast.success('Turno iniciado com localização GPS auditada! 🚀');
+          toast.success('Turno iniciado com localização GPS registrada! 🚀');
         },
         () => {
           const newShift: ActiveShift = {
@@ -266,6 +281,7 @@ export default function WorkerPortalPage() {
             pausedTimeMs: 0,
             description: shiftDescription || 'Turno em campo',
             locationName: initialLocation,
+            gpsCaptured: false,
           };
           setActiveShift(newShift);
           localStorage.setItem('dpoint_active_shift', JSON.stringify(newShift));
@@ -281,6 +297,7 @@ export default function WorkerPortalPage() {
         pausedTimeMs: 0,
         description: shiftDescription || 'Turno em campo',
         locationName: initialLocation,
+        gpsCaptured: false,
       };
       setActiveShift(newShift);
       localStorage.setItem('dpoint_active_shift', JSON.stringify(newShift));
@@ -336,9 +353,12 @@ export default function WorkerPortalPage() {
       description: shiftDescription || 'Turno finalizado no Strava do Trabalho',
       projectName: earningsConfig.projectName,
       locationName: shiftLocation,
-      withinGeofence: true,
+      // Reflete se o GPS foi capturado ao iniciar o turno — não existe validação de geofence
+      // real aqui (não há site cadastrado pra comparar a distância), então não afirma isso.
+      withinGeofence: activeShift.gpsCaptured === true,
     };
 
+    let syncedToCloud = !user; // Modo Visitante nunca tem nuvem pra sincronizar — não é falha.
     if (user) {
       try {
         const { collection, addDoc } = await import('firebase/firestore');
@@ -353,11 +373,12 @@ export default function WorkerPortalPage() {
           description: newEntryObj.description,
           project_name: newEntryObj.projectName,
           location_name: newEntryObj.locationName,
-          within_geofence: true,
+          within_geofence: newEntryObj.withinGeofence,
           created_at: now.toISOString(),
         });
+        syncedToCloud = true;
       } catch (e) {
-        console.warn('Erro ao salvar no Firestore (modo offline/local):', e);
+        console.error('Erro ao salvar turno no Firestore:', e);
       }
     }
 
@@ -365,7 +386,14 @@ export default function WorkerPortalPage() {
     setActiveShift(null);
     localStorage.removeItem('dpoint_active_shift');
     setShiftDescription('');
-    toast.success(`Turno concluído! 🎉 ${totalHours}h registradas (R$ ${earned.toFixed(2)})`);
+    // O turno já fica salvo neste dispositivo (ver efeito de cache acima) mesmo se a
+    // sincronização com a nuvem falhar — mas isso precisa ficar claro pra pessoa, em vez de
+    // um "sucesso" genérico que esconderia a perda de dados numa troca de aparelho.
+    if (syncedToCloud) {
+      toast.success(`Turno concluído! 🎉 ${totalHours}h registradas (R$ ${earned.toFixed(2)})`);
+    } else {
+      toast.warning(`Turno concluído e salvo neste dispositivo, mas não sincronizou com a nuvem. ${totalHours}h (R$ ${earned.toFixed(2)}).`);
+    }
   };
 
   const handleDeleteEntry = async () => {
@@ -375,7 +403,13 @@ export default function WorkerPortalPage() {
         const { doc, deleteDoc } = await import('firebase/firestore');
         const { db } = await import('../utils/firebase');
         await deleteDoc(doc(db, 'worker_entries', deleteTarget.id));
-      } catch {}
+      } catch (e) {
+        // Se a exclusão na nuvem falhar, não remove da lista local — senão o item
+        // "voltaria" sozinho no próximo carregamento, parecendo um bug de sincronização.
+        console.error('Erro ao excluir turno:', e);
+        toast.error('Não foi possível excluir este turno. Tente novamente.');
+        return;
+      }
     }
     setEntries(prev => prev.filter(e => e.id !== deleteTarget.id));
     setDeleteTarget(null);
@@ -421,23 +455,7 @@ export default function WorkerPortalPage() {
     return streak;
   })();
 
-  const getShareText = (entry?: HourEntry | null) => {
-    const target = entry || entries[0];
-    if (!target) return '';
-    return `👷 *Comprovante de Turno de Trabalho — DPoint Tracker*\n` +
-      `📅 *Data:* ${target.date}\n` +
-      `⏱️ *Jornada:* ${target.checkIn} - ${target.checkOut || 'Em andamento'} (${target.hours}h)\n` +
-      `💰 *Valor Ganho:* R$ ${target.earnings.toFixed(2)}\n` +
-      `📍 *Local:* ${target.locationName || 'Campo'} (Geofence Validada)\n` +
-      `📝 *Descrição:* ${target.description || 'Turno concluído'}\n\n` +
-      `⚡ *Registrado e auditado pelo DPoint — Tracker de Trabalho*`;
-  };
 
-  const handleShareWhatsApp = (entry?: HourEntry) => {
-    const text = getShareText(entry);
-    const url = `https://api.whatsapp.com/send?text=${encodeURIComponent(text)}`;
-    window.open(url, '_blank');
-  };
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-800 flex flex-col">
@@ -689,10 +707,17 @@ export default function WorkerPortalPage() {
                             <p className="text-xs text-slate-500">{entry.date} · {entry.locationName}</p>
                           </div>
                         </div>
-                        <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2.5 py-1 rounded-full">
-                          <CheckCircle2 className="w-3.5 h-3.5" />
-                          Geofence OK
-                        </span>
+                        {entry.withinGeofence ? (
+                          <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2.5 py-1 rounded-full">
+                            <CheckCircle2 className="w-3.5 h-3.5" />
+                            GPS registrado
+                          </span>
+                        ) : (
+                          <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-amber-700 bg-amber-50 border border-amber-200 px-2.5 py-1 rounded-full">
+                            <AlertTriangle className="w-3.5 h-3.5" />
+                            Sem GPS
+                          </span>
+                        )}
                       </div>
 
                       <div className="grid grid-cols-2 gap-3 pt-2 border-t border-slate-100">
@@ -708,13 +733,6 @@ export default function WorkerPortalPage() {
 
                       <div className="flex items-center justify-between pt-2">
                         <span className="text-[11px] text-slate-500 font-medium">{entry.projectName}</span>
-                        <button
-                          onClick={() => handleShareWhatsApp(entry)}
-                          className="flex items-center gap-1.5 text-xs font-bold text-emerald-700 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 px-3 py-1.5 rounded-xl transition-all cursor-pointer"
-                        >
-                          <Share2 className="w-3.5 h-3.5" />
-                          Enviar Comprovante
-                        </button>
                       </div>
                     </div>
                   ))}
@@ -837,14 +855,7 @@ export default function WorkerPortalPage() {
                           <td className="py-3.5 px-4 font-mono text-emerald-700 font-bold">R$ {entry.earnings.toFixed(2)}</td>
                           <td className="py-3.5 px-4">{entry.locationName || 'Campo'}</td>
                           <td className="py-3.5 px-4 max-w-[200px] truncate">{entry.description || '—'}</td>
-                          <td className="py-3.5 px-4 text-right space-x-2">
-                            <button
-                              onClick={() => handleShareWhatsApp(entry)}
-                              className="text-xs text-emerald-600 hover:text-emerald-700 p-1 cursor-pointer border-0 bg-transparent"
-                              title="Compartilhar WhatsApp"
-                            >
-                              <Share2 className="w-4 h-4 inline" />
-                            </button>
+                          <td className="py-3.5 px-4 text-right">
                             <button
                               onClick={() => setDeleteTarget(entry)}
                               className="text-xs text-red-500 hover:text-red-700 p-1 cursor-pointer border-0 bg-transparent"
@@ -867,51 +878,27 @@ export default function WorkerPortalPage() {
         {activeTab === 'share' && (
           <div className="space-y-6 animate-fadeIn">
             <div>
-              <h2 className="text-xl font-bold text-slate-900">Compartilhar Comprovante de Horas</h2>
-              <p className="text-xs text-slate-500">Envie relatórios e comprovantes formatados para clientes, contratantes ou WhatsApp.</p>
+              <h2 className="text-xl font-bold text-slate-900">Compartilhar Conquista</h2>
+              <p className="text-xs text-slate-500">Gere um card visual com suas horas trabalhadas e compartilhe seu progresso.</p>
             </div>
 
-            {/* Preview Card — Light Theme */}
-            <div className="max-w-md mx-auto bg-white border border-slate-200 rounded-3xl p-6 space-y-4 shadow-lg shadow-indigo-500/5">
-              <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-                <div className="flex items-center gap-2">
-                  <Logo iconSize="xs" />
-                  <span className="text-sm font-bold text-slate-900">Comprovante DPoint</span>
-                </div>
-                <span className="text-[10px] bg-emerald-50 text-emerald-700 px-2 py-0.5 rounded-full border border-emerald-200 font-semibold">
-                  Geofence Auditada
-                </span>
+            <div className="max-w-md mx-auto bg-white border border-slate-200 rounded-3xl p-8 space-y-6 shadow-lg shadow-indigo-500/5 text-center">
+              <div className="w-16 h-16 rounded-2xl bg-gradient-to-br from-indigo-500 to-indigo-600 flex items-center justify-center mx-auto shadow-lg shadow-indigo-500/30">
+                <Trophy className="w-8 h-8 text-white" />
               </div>
-
-              <div className="space-y-2 text-xs">
-                <p className="text-slate-400 font-semibold uppercase text-[10px]">Resumo do Último Turno</p>
-                <div className="bg-slate-50 border border-slate-200/80 rounded-xl p-3.5 space-y-1">
-                  <p className="text-sm font-bold text-slate-900">{entries[0]?.description || 'Turno de Trabalho'}</p>
-                  <p className="text-slate-600">📅 {entries[0]?.date || 'Hoje'} · ⏱️ {entries[0]?.hours || 8}h ({entries[0]?.checkIn || '08:00'} - {entries[0]?.checkOut || '17:00'})</p>
-                  <p className="text-emerald-700 font-bold font-mono text-sm pt-1">💰 Total: R$ {(entries[0]?.earnings || 240).toFixed(2)}</p>
-                </div>
+              <div>
+                <h3 className="text-lg font-bold text-slate-900 mb-2">Cards de Conquista</h3>
+                <p className="text-sm text-slate-500">
+                  Crie cards visuais com suas horas trabalhadas, sequência de dias e conquistas desbloqueadas.
+                </p>
               </div>
-
-              <div className="flex gap-2 pt-2">
-                <button
-                  onClick={() => handleShareWhatsApp(entries[0])}
-                  className="flex-1 bg-emerald-600 hover:bg-emerald-700 text-white font-bold py-3 px-4 rounded-xl text-xs flex items-center justify-center gap-2 transition-all cursor-pointer border-0 shadow-md shadow-emerald-600/20"
-                >
-                  <Send className="w-4 h-4" />
-                  Enviar via WhatsApp
-                </button>
-                <button
-                  onClick={() => {
-                    navigator.clipboard.writeText(getShareText(entries[0]));
-                    setCopied(true);
-                    toast.success('Texto do comprovante copiado!');
-                    setTimeout(() => setCopied(false), 2000);
-                  }}
-                  className="bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold px-4 rounded-xl text-xs border border-slate-200 cursor-pointer"
-                >
-                  {copied ? <Check className="w-4 h-4 text-emerald-600" /> : <Copy className="w-4 h-4" />}
-                </button>
-              </div>
+              <button
+                onClick={() => navigate('/worker/compartilhar')}
+                className="w-full bg-indigo-600 hover:bg-indigo-700 text-white font-bold py-3 px-6 rounded-xl text-sm flex items-center justify-center gap-2 transition-all cursor-pointer border-0 shadow-md shadow-indigo-600/20"
+              >
+                <Share2 className="w-4 h-4" />
+                Abrir Gerador de Cards
+              </button>
             </div>
           </div>
         )}

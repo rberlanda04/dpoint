@@ -9,6 +9,7 @@ import { dataService } from '../utils/gasClient';
 import { useAuth } from '../hooks/useAuth';
 import { useI18n } from '../i18n';
 import { LocalServico } from '../types';
+import { PLANS } from '../data/saasData';
 
 const EARTH_RADIUS = 6371e3;
 
@@ -35,8 +36,8 @@ const calculateRadiusFromBbox = (bbox: string[] | undefined): number => {
 };
 
 export default function ObrasPage() {
-  const { empresaAdmin, isSuperAdmin } = useAuth();
-  const { t } = useI18n();
+  const { empresaAdmin, empresa, isSuperAdmin } = useAuth();
+  const { t, lang } = useI18n();
   const [locais, setLocais] = useState<LocalServico[]>([]);
   const [search, setSearch] = useState('');
   const [showAdd, setShowAdd] = useState(false);
@@ -57,6 +58,8 @@ export default function ObrasPage() {
   const toast = useToast();
 
   const empresaId = isSuperAdmin ? undefined : empresaAdmin?.empresa_id || undefined;
+  const limiteLocais = isSuperAdmin ? Infinity : (empresa ? PLANS[empresa.plano]?.limiteLocais ?? Infinity : Infinity);
+  const atLimiteLocais = locais.length >= limiteLocais;
 
   useEffect(() => {
     dataService.loadAllData(empresaId).then(d => {
@@ -157,6 +160,16 @@ export default function ObrasPage() {
 
   const handleAdd = async (e: React.FormEvent) => {
     e.preventDefault();
+
+    if (atLimiteLocais) {
+      toast.warning(
+        lang === 'pt'
+          ? `Seu plano permite até ${limiteLocais} obras/locais. Faça upgrade para cadastrar mais.`
+          : `Your plan allows up to ${limiteLocais} sites. Upgrade to add more.`
+      );
+      return;
+    }
+
     setSaving(true);
 
     const coords = validateCoords();
@@ -271,7 +284,12 @@ export default function ObrasPage() {
         title={t('obras.title')}
         subtitle={t('obras.subtitle', { count: locais.length })}
         action={
-          <Button icon={<Plus className="w-4 h-4" />} onClick={() => { resetForm(); setShowAdd(true); }}>
+          <Button
+            icon={<Plus className="w-4 h-4" />}
+            onClick={() => { resetForm(); setShowAdd(true); }}
+            disabled={atLimiteLocais}
+            title={atLimiteLocais ? (lang === 'pt' ? `Limite do plano atingido (${limiteLocais})` : `Plan limit reached (${limiteLocais})`) : undefined}
+          >
             {t('obras.new')}
           </Button>
         }

@@ -3,12 +3,19 @@ rules_version = '2';
 service firebase.storage {
   match /b/{bucket}/o {
     // Fotos de evidência dos registros de ponto.
-    // Apenas usuários autenticados podem fazer upload, restrito a imagens de até 2MB.
+    // Cada caminho só pode ser gravado uma vez (resource == null → arquivo ainda não
+    // existe). Isso impede que alguém sobrescreva a evidência de um registro de outra
+    // empresa a partir de um registroId adivinhado/enumerado, e mantém a evidência
+    // imutável depois de enviada — coerente com a imutabilidade do registro em si
+    // (ver firestore.rules, coleção /registros).
     match /evidencias/{registroId} {
       allow read: if request.auth != null;
-      allow write: if request.auth != null
-                   && request.resource.size < 5 * 1024 * 1024
-                   && request.resource.contentType.matches('image/.*');
+      allow create: if request.auth != null
+                    && resource == null
+                    && request.resource.size < 5 * 1024 * 1024
+                    && request.resource.contentType.matches('image/.*');
+      allow update: if false;
+      allow delete: if false;
     }
   }
 }

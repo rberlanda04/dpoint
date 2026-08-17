@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { Camera, X, Loader2, MapPin, Clock, AlertTriangle, CheckCircle2, Image } from 'lucide-react';
+import { Camera, X, Loader2, MapPin, Clock, AlertTriangle, CheckCircle2 } from 'lucide-react';
 import { Button, Card, Badge } from '../components/ui';
 import { useI18n } from '../i18n';
 import { LocalServico } from '../types';
@@ -80,18 +80,6 @@ export default function AutoCheckinPrompt({
 
   if (!isOpen || !local) return null;
 
-  const handlePhoto = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (file) {
-      if (file.size > 10 * 1024 * 1024) {
-        alert('Foto muito grande. Máximo 10MB.');
-        return;
-      }
-      const compressed = await compressImage(file, 800, 0.6);
-      setPhotoUrl(compressed);
-    }
-  };
-
   const handleSubmit = (customTipo?: 'Check-in' | 'Check-out') => {
     setSubmitting(true);
     onConfirm({
@@ -123,7 +111,7 @@ export default function AutoCheckinPrompt({
     const file = e.target.files?.[0];
     if (file) {
       if (file.size > 10 * 1024 * 1024) {
-        alert('Foto muito grande. Máximo 10MB.');
+        alert(t('checkin.photoTooBig'));
         return;
       }
       const compressed = await compressImage(file, 800, 0.6);
@@ -131,19 +119,22 @@ export default function AutoCheckinPrompt({
     }
   };
 
-  if (!isOpen) return null;
-
+  // Checkout é obrigatório (ver aviso e botão "Pular" ocultado abaixo) — fechar pelo X ou
+  // pelo backdrop não pode ser uma forma silenciosa de burlar essa exigência.
   return (
-    <div className="fixed inset-0 bg-black/60 z-50 flex items-center justify-center p-4" onClick={onClose}>
+    <div role="dialog" aria-modal="true" className="fixed inset-0 bg-black/60 z-50 flex items-center justify-center p-4" onClick={canDismiss ? onClose : undefined}>
       <div className="bg-white rounded-2xl max-w-md w-full animate-slideUp overflow-hidden" onClick={e => e.stopPropagation()}>
         {/* Header */}
         <div className={`bg-gradient-to-r ${getGradientForType()} px-6 py-5 relative`}>
-          <button
-            onClick={onClose}
-            className="absolute top-3 right-3 p-1.5 rounded-lg bg-white/20 hover:bg-white/30 text-white cursor-pointer"
-          >
-            <X className="w-5 h-5" />
-          </button>
+          {canDismiss && (
+            <button
+              onClick={onClose}
+              aria-label={t('common.cancel')}
+              className="absolute top-3 right-3 p-1.5 rounded-lg bg-white/20 hover:bg-white/30 text-white cursor-pointer"
+            >
+              <X className="w-5 h-5" />
+            </button>
+          )}
           <div className="flex items-center gap-3 relative z-10">
             <div className="w-14 h-14 rounded-2xl bg-white/20 flex items-center justify-center">
               {getIconForType()}

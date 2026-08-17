@@ -5,6 +5,7 @@ import { useAuth } from '../hooks/useAuth';
 import { useI18n } from '../i18n';
 import Logo from '../components/Logo';
 import LanguageSwitcher from '../components/LanguageSwitcher';
+import { Dialog } from '../components/ui';
 
 // Import images
 import imgEmpresa from '../imgs/businessmen-hands-white-table-with-documents-drafts.jpg';
@@ -38,6 +39,8 @@ export default function LoginPage() {
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
+  const [showInviteDialog, setShowInviteDialog] = useState(false);
+  const [inviteToken, setInviteToken] = useState('');
 
   useEffect(() => {
     if (accessError) {
@@ -383,12 +386,7 @@ export default function LoginPage() {
               <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 text-center">
                 <p className="text-xs text-slate-500 mb-2">Recebeu um convite?</p>
                 <button
-                  onClick={() => {
-                    const token = prompt('Cole o código do convite:');
-                    if (token && token.trim()) {
-                      navigate(`/invite/${token.trim()}`);
-                    }
-                  }}
+                  onClick={() => setShowInviteDialog(true)}
                   className="text-xs font-semibold text-sky-600 hover:text-sky-700 flex items-center justify-center gap-1 mx-auto"
                 >
                   <ExternalLink className="w-3.5 h-3.5" />
@@ -428,6 +426,31 @@ export default function LoginPage() {
           </div>
         </div>
       </div>
+
+      <Dialog
+        open={showInviteDialog}
+        onClose={() => { setShowInviteDialog(false); setInviteToken(''); }}
+        title="Validar convite"
+        description="Cole abaixo o código que você recebeu por e-mail ou mensagem."
+        confirmLabel="Continuar"
+        cancelLabel="Cancelar"
+        confirmDisabled={!inviteToken.trim()}
+        onConfirm={() => {
+          const token = inviteToken.trim();
+          setShowInviteDialog(false);
+          setInviteToken('');
+          if (token) navigate(`/invite/${token}`);
+        }}
+      >
+        <input
+          type="text"
+          autoFocus
+          value={inviteToken}
+          onChange={(e) => setInviteToken(e.target.value)}
+          placeholder="Código do convite"
+          className="w-full bg-white border border-slate-200 rounded-xl px-4 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500"
+        />
+      </Dialog>
     </div>
   );
 }

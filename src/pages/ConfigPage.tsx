@@ -1,18 +1,15 @@
 import React, { useState, useEffect } from 'react';
-import { Save, Globe, Database, Shield, AlertTriangle, Languages, Loader2 } from 'lucide-react';
-import { Card, Badge, Button, Toggle, Dialog } from '../components/ui';
+import { Save, Globe, Database, Shield, ShieldCheck, Languages } from 'lucide-react';
+import { Card, Badge, Button, Toggle } from '../components/ui';
 import { useToast } from '../components/ui/Toast';
 import PageHeader from '../components/layouts/PageHeader';
 import { dataService } from '../utils/gasClient';
 import { useI18n, Language } from '../i18n';
-import { useAuth } from '../hooks/useAuth';
 import { SystemConfig } from '../types';
 
 export default function ConfigPage() {
   const { t, lang, setLang } = useI18n();
   const toast = useToast();
-  const { empresaAdmin, isSuperAdmin } = useAuth();
-  const empresaId = isSuperAdmin ? undefined : empresaAdmin?.empresa_id || undefined;
   const [config, setConfig] = useState<SystemConfig>({
     id: 'app_config',
     use_geolocation: true,
@@ -24,8 +21,6 @@ export default function ConfigPage() {
   });
   const [saved, setSaved] = useState(false);
   const [loading, setLoading] = useState(true);
-  const [clearing, setClearing] = useState(false);
-  const [showClearDialog, setShowClearDialog] = useState(false);
 
   useEffect(() => {
     dataService.loadConfig().then(c => {
@@ -39,19 +34,6 @@ export default function ConfigPage() {
     toast.success(t('config.saved'));
     setSaved(true);
     setTimeout(() => setSaved(false), 2000);
-  };
-
-  const handleClearRecords = async () => {
-    setClearing(true);
-    try {
-      await dataService.clearAllRegistros(empresaId);
-      toast.success(t('config.clearDone'));
-      setShowClearDialog(false);
-    } catch (err) {
-      console.error('Erro ao limpar registros:', err);
-      toast.error(t('config.clearError'));
-    }
-    setClearing(false);
   };
 
   return (
@@ -179,29 +161,14 @@ export default function ConfigPage() {
           </div>
         </Card>
 
-        <Card className="border-red-100 bg-red-50/30">
-          <h3 className="text-sm font-semibold text-red-700 mb-2 flex items-center gap-2">
-            <AlertTriangle className="w-4 h-4" />
-            {t('config.dangerZone')}
+        <Card className="border-emerald-100 bg-emerald-50/30">
+          <h3 className="text-sm font-semibold text-emerald-700 mb-2 flex items-center gap-2">
+            <ShieldCheck className="w-4 h-4" />
+            {t('config.immutableTitle')}
           </h3>
-          <p className="text-xs text-red-600/70 mb-3">{t('config.dangerDesc')}</p>
-          <Button variant="danger" size="sm" onClick={() => setShowClearDialog(true)} disabled={clearing}>
-            {clearing ? <Loader2 className="w-4 h-4 animate-spin" /> : t('config.clearRecords')}
-          </Button>
+          <p className="text-xs text-emerald-700/70">{t('config.immutableDesc')}</p>
         </Card>
       </div>
-
-      <Dialog
-        open={showClearDialog}
-        onClose={() => setShowClearDialog(false)}
-        title={t('config.clearConfirm')}
-        description={t('config.dangerDesc')}
-        confirmLabel={t('common.confirm')}
-        cancelLabel={t('common.cancel')}
-        onConfirm={handleClearRecords}
-        variant="danger"
-        loading={clearing}
-      />
     </div>
   );
 }
