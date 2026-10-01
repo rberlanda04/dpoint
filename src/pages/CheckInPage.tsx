@@ -394,6 +394,11 @@ export default function CheckInPage() {
       setRegistros(prev => [registro, ...prev]);
       if (tipo === 'Check-in') {
         setActiveCheckIn(registro);
+        // Pede permissão aqui (dentro de um gesto do usuário) pra que o aviso de limite de
+        // 8h (ver FuncionarioDashboard.tsx) consiga notificar mesmo com a aba em segundo plano.
+        if ('Notification' in window && Notification.permission === 'default') {
+          Notification.requestPermission().catch(() => {});
+        }
       } else {
         setActiveCheckIn(null);
       }

@@ -99,6 +99,13 @@ export default function WorkerPortalPage() {
   const [shiftLocation, setShiftLocation] = useState('Obra / Local de Campo');
   const timerRef = useRef<NodeJS.Timeout | null>(null);
 
+  // Limite de 8h trabalhadas: pausa automaticamente e avisa a pessoa, que pode escolher
+  // continuar em hora extra. Dispara uma única vez por turno (via shiftLimitRef), mesmo com
+  // o componente re-renderizando a cada segundo por causa do cronômetro.
+  const WORK_LIMIT_SECONDS = 8 * 60 * 60;
+  const [showLimitDialog, setShowLimitDialog] = useState(false);
+  const shiftLimitRef = useRef<string | null>(null);
+
   const [earningsConfig, setEarningsConfig] = useState<EarningsConfig>({
     hourlyRate: 30,
     currency: 'BRL',
@@ -252,6 +259,12 @@ export default function WorkerPortalPage() {
     const now = new Date().toISOString();
     let initialLocation = shiftLocation || 'Obra / Local de Campo';
 
+    // Pede permissão de notificação aqui (dentro de um gesto do usuário) pra que o aviso de
+    // limite de 8h consiga aparecer como notificação do sistema mesmo com a aba em segundo plano.
+    if ('Notification' in window && Notification.permission === 'default') {
+      Notification.requestPermission().catch(() => {});
+    }
+
     if (navigator.geolocation) {
       navigator.geolocation.getCurrentPosition(
         (pos) => {
@@ -330,6 +343,31 @@ export default function WorkerPortalPage() {
     setActiveShift(updated);
     localStorage.setItem('dpoint_active_shift', JSON.stringify(updated));
   };
+
+  // Limite de 8h: ao atingir, pausa automaticamente e avisa a pessoa (diálogo + notificação
+  // do sistema, caso a aba não esteja em foco) pra que ela decida se quer continuar em hora
+  // extra. Se ninguém tocar em "Continuar", o turno permanece pausado — esse já é o estado
+  // padrão assim que a pausa automática acontece, então não é preciso nenhum temporizador
+  // adicional pra "confirmar" a pausa.
+  useEffect(() => {
+    if (!activeShift || activeShift.isPaused) return;
+    if (elapsedSeconds < WORK_LIMIT_SECONDS) return;
+    if (shiftLimitRef.current === activeShift.id) return;
+    shiftLimitRef.current = activeShift.id;
+
+    handlePauseShift();
+    setShowLimitDialog(true);
+
+    if ('Notification' in window && Notification.permission === 'granted') {
+      try {
+        new Notification('Limite de 8h atingido', {
+          body: 'Seu turno foi pausado automaticamente ao completar 8 horas. Toque para continuar em hora extra.',
+          icon: '/pwa-192x192.png',
+          tag: 'shift-8h-limit',
+        });
+      } catch {}
+    }
+  }, [elapsedSeconds, activeShift]);
 
   const handleStopShift = async () => {
     if (!activeShift) return;
@@ -582,6 +620,11 @@ export default function WorkerPortalPage() {
                     <h2 className="text-5xl sm:text-7xl font-black text-slate-900 tracking-tight font-mono">
                       {formatTimer(elapsedSeconds)}
                     </h2>
+                    {activeShift && !activeShift.isPaused && (
+                      <p className="text-[11px] text-slate-400">
+                        Pausa automática ao completar 8h · faltam {formatTimer(Math.max(0, WORK_LIMIT_SECONDS - elapsedSeconds))}
+                      </p>
+                    )}
                   </div>
 
                   {/* Live Earnings Accumulator */}
@@ -974,6 +1017,17 @@ export default function WorkerPortalPage() {
         confirmLabel="Excluir"
         cancelLabel="Cancelar"
         variant="danger"
+      />
+
+      {/* Limite de 8h — turno já foi pausado automaticamente; aqui só se decide se retoma */}
+      <Dialog
+        open={showLimitDialog}
+        onClose={() => setShowLimitDialog(false)}
+        onConfirm={() => { handlePauseShift(); setShowLimitDialog(false); }}
+        title="Limite de 8h atingido"
+        description="Seu turno foi pausado automaticamente ao completar 8 horas trabalhadas. Deseja continuar em hora extra?"
+        confirmLabel="Continuar (Hora Extra)"
+        cancelLabel="Manter Pausado"
       />
     </div>
   );

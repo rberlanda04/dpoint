@@ -1,12 +1,13 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Clock, MapPin, Calendar, TrendingUp, DollarSign, LogOut, Loader2, ArrowRight } from 'lucide-react';
-import { Card, Button, EmptyState } from '../components/ui';
+import { Card, Button, EmptyState, Dialog } from '../components/ui';
 import { useAuth } from '../hooks/useAuth';
 import { dataService } from '../utils/gasClient';
 import { RegistroPonto, Funcionario } from '../types';
 import { db } from '../utils/firebase';
 import { collection, query, where, getDocs } from 'firebase/firestore';
+import { generateId } from '../utils/crypto';
 
 export default function FuncionarioDashboard() {
   const navigate = useNavigate();
@@ -15,6 +16,13 @@ export default function FuncionarioDashboard() {
   const [loading, setLoading] = useState(true);
   const [funcionario, setFuncionario] = useState<Funcionario | null>(null);
   const [registros, setRegistros] = useState<RegistroPonto[]>([]);
+
+  // Limite de 8h trabalhadas: dispara um único check-out automático por check-in aberto
+  // (chave = id_registro do check-in), mesmo com o componente re-renderizando várias vezes.
+  const [showLimitDialog, setShowLimitDialog] = useState(false);
+  const [resuming, setResuming] = useState(false);
+  const limitTriggeredRef = useRef<string | null>(null);
+  const lastAutoCheckoutRef = useRef<RegistroPonto | null>(null);
 
   useEffect(() => {
     async function loadData() {
@@ -59,6 +67,122 @@ export default function FuncionarioDashboard() {
     loadData();
   }, [user]);
 
+  // Calculate stats — roda mesmo antes de `funcionario`/`loading` resolverem (com registros
+  // vazios dá 0/null/false), porque hooks não podem vir depois de um return condicional.
+  const today = new Date().toISOString().split('T')[0];
+  const todaysRecords = registros.filter(r => r.data_hora && r.data_hora.startsWith(today)).sort((a, b) => a.data_hora.localeCompare(b.data_hora));
+
+  let horasHoje = 0;
+  let currentInRecord: RegistroPonto | null = null;
+
+  todaysRecords.forEach(r => {
+    if (r.tipo === 'Check-in') {
+      currentInRecord = r;
+    } else if (r.tipo === 'Check-out' && currentInRecord) {
+      const inTime = new Date((currentInRecord as RegistroPonto).data_hora).getTime();
+      const outTime = new Date(r.data_hora).getTime();
+      horasHoje += (outTime - inTime) / 3600000;
+      currentInRecord = null;
+    }
+  });
+
+  // Se tem check-in aberto, soma o tempo até agora
+  if (currentInRecord) {
+    horasHoje += (new Date().getTime() - new Date((currentInRecord as RegistroPonto).data_hora).getTime()) / 3600000;
+  }
+
+  const isWorking = !!currentInRecord;
+
+  // Força um re-render periódico enquanto há um check-in aberto, senão `horasHoje` só seria
+  // recalculado quando algo mais mudasse — o componente não tem nenhum outro timer.
+  const [, forceTick] = useState(0);
+  useEffect(() => {
+    if (!isWorking) return;
+    const id = setInterval(() => forceTick(t => t + 1), 30000);
+    return () => clearInterval(id);
+  }, [isWorking]);
+
+  // Limite de 8h: gera um check-out automático (não existe estado de "pausa" no modelo de
+  // dados B2B, só Check-in/Check-out) e avisa a pessoa, que pode reabrir o ponto pra
+  // continuar em hora extra. Dispara uma única vez por check-in (chave = id_registro).
+  useEffect(() => {
+    if (!currentInRecord || horasHoje < 8) return;
+    const record = currentInRecord;
+    if (limitTriggeredRef.current === record.id_registro) return;
+    limitTriggeredRef.current = record.id_registro;
+    lastAutoCheckoutRef.current = record;
+
+    (async () => {
+      try {
+        const idRegistro = generateId('REG');
+        const autoCheckout: RegistroPonto = {
+          id_registro: idRegistro,
+          id_funcionario: record.id_funcionario,
+          id_local: record.id_local,
+          empresa_id: record.empresa_id || '',
+          tipo: 'Check-out',
+          data_hora: new Date().toISOString(),
+          latitude_registro: 0,
+          longitude_registro: 0,
+          precisao_gps: -1,
+          observacao: 'Check-out automático — limite de 8h trabalhadas atingido.',
+          nome_funcionario: record.nome_funcionario,
+          nome_local: record.nome_local,
+          dentro_geofence: false,
+          tipo_verificacao: 'Automático (limite 8h)',
+          auto: true,
+        };
+        await dataService.registrarPonto(autoCheckout);
+        setRegistros(prev => [autoCheckout, ...prev]);
+      } catch (e) {
+        console.error('Erro ao registrar check-out automático de limite de 8h:', e);
+      }
+    })();
+
+    setShowLimitDialog(true);
+    if ('Notification' in window && Notification.permission === 'granted') {
+      try {
+        new Notification('Limite de 8h atingido', {
+          body: 'Seu ponto foi pausado automaticamente ao completar 8 horas. Toque para continuar em hora extra.',
+          icon: '/pwa-192x192.png',
+          tag: 'shift-8h-limit',
+        });
+      } catch {}
+    }
+  }, [horasHoje, currentInRecord]);
+
+  // "Continuar em hora extra": reabre o ponto com um novo check-in no mesmo local.
+  const handleContinueOvertime = async () => {
+    const previous = lastAutoCheckoutRef.current;
+    if (!previous) { setShowLimitDialog(false); return; }
+    setResuming(true);
+    try {
+      const idRegistro = generateId('REG');
+      const reopenCheckin: RegistroPonto = {
+        id_registro: idRegistro,
+        id_funcionario: previous.id_funcionario,
+        id_local: previous.id_local,
+        empresa_id: previous.empresa_id || '',
+        tipo: 'Check-in',
+        data_hora: new Date().toISOString(),
+        latitude_registro: 0,
+        longitude_registro: 0,
+        precisao_gps: -1,
+        observacao: 'Retomado após limite de 8h — hora extra.',
+        nome_funcionario: previous.nome_funcionario,
+        nome_local: previous.nome_local,
+        dentro_geofence: false,
+        tipo_verificacao: 'Automático (hora extra)',
+      };
+      await dataService.registrarPonto(reopenCheckin);
+      setRegistros(prev => [reopenCheckin, ...prev]);
+    } catch (e) {
+      console.error('Erro ao reabrir o ponto para hora extra:', e);
+    }
+    setResuming(false);
+    setShowLimitDialog(false);
+  };
+
   if (loading) {
     return (
       <div className="flex h-[80vh] items-center justify-center">
@@ -78,31 +202,6 @@ export default function FuncionarioDashboard() {
       </div>
     );
   }
-
-  // Calculate stats
-  const today = new Date().toISOString().split('T')[0];
-  const todaysRecords = registros.filter(r => r.data_hora && r.data_hora.startsWith(today)).sort((a, b) => a.data_hora.localeCompare(b.data_hora));
-  
-  // A simple heuristic for hours: 
-  let horasHoje = 0;
-  let currentIn: Date | null = null;
-  
-  todaysRecords.forEach(r => {
-    if (r.tipo === 'Check-in') {
-      currentIn = new Date(r.data_hora);
-    } else if (r.tipo === 'Check-out' && currentIn) {
-      const out = new Date(r.data_hora);
-      horasHoje += (out.getTime() - currentIn.getTime()) / 3600000;
-      currentIn = null;
-    }
-  });
-
-  // Se tem check-in aberto, soma o tempo até agora
-  if (currentIn) {
-     horasHoje += (new Date().getTime() - currentIn.getTime()) / 3600000;
-  }
-
-  const isWorking = todaysRecords.length > 0 && todaysRecords[todaysRecords.length - 1].tipo === 'Check-in';
 
   return (
     <div className="min-h-screen bg-slate-50 flex flex-col font-sans">
@@ -140,6 +239,9 @@ export default function FuncionarioDashboard() {
               <div className="text-5xl font-black font-mono tracking-tight">
                 {Math.floor(horasHoje)}h {Math.floor((horasHoje % 1) * 60)}m
               </div>
+              {isWorking && (
+                <p className="text-[11px] text-white/70 mt-1">Encerramento automático ao completar 8h</p>
+              )}
             </div>
 
             <div className="mt-8">
@@ -211,6 +313,18 @@ export default function FuncionarioDashboard() {
         </div>
 
       </div>
+
+      {/* Limite de 8h — o check-out automático já foi registrado; aqui só se decide se reabre */}
+      <Dialog
+        open={showLimitDialog}
+        onClose={() => setShowLimitDialog(false)}
+        onConfirm={handleContinueOvertime}
+        title="Limite de 8h atingido"
+        description="Seu ponto foi encerrado automaticamente ao completar 8 horas trabalhadas. Deseja continuar em hora extra?"
+        confirmLabel="Continuar (Hora Extra)"
+        cancelLabel="Manter Encerrado"
+        loading={resuming}
+      />
     </div>
   );
 }
