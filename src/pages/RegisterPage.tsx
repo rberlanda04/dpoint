@@ -213,6 +213,12 @@ export default function RegisterPage() {
               </button>
             </form>
 
+            <p className="text-[11px] text-slate-400 text-center">
+              Ao criar a conta você concorda com os{' '}
+              <Link to="/termos" className="text-slate-600 underline">Termos de Uso</Link> e a{' '}
+              <Link to="/privacidade" className="text-slate-600 underline">Política de Privacidade</Link>.
+            </p>
+
             <p className="text-xs text-slate-500 text-center">
               Já tem uma conta?{' '}
               <Link to="/login?type=trabalhador" className="text-emerald-600 hover:text-emerald-700 font-semibold">

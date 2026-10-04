@@ -384,8 +384,8 @@ export default function LandingPage() {
           </p>
 
           <div className="flex items-center gap-6">
-            <a href="#" className="text-slate-500 hover:text-indigo-600 transition-colors no-underline font-medium">Sua Privacidade Importa</a>
-            <a href="#" className="text-slate-500 hover:text-indigo-600 transition-colors no-underline font-medium">Termos de Uso</a>
+            <a href="/privacidade" className="text-slate-500 hover:text-indigo-600 transition-colors no-underline font-medium">Sua Privacidade Importa</a>
+            <a href="/termos" className="text-slate-500 hover:text-indigo-600 transition-colors no-underline font-medium">Termos de Uso</a>
             <a href="#" className="text-slate-500 hover:text-indigo-600 transition-colors no-underline font-medium">Central de Ajuda</a>
           </div>
         </div>
