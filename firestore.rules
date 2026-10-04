@@ -72,13 +72,32 @@ service cloud.firestore {
       return funcionarioLinkExists() && funcionarioEmpresaId() == empresaId;
     }
 
+    // Admin de empresa olhando um documento (existente) da própria empresa.
+    function adminDaEmpresaDoDoc() {
+      return isEmpresaAdmin() && resource.data.empresa_id == getEmpresaId();
+    }
+
+    // Entrar numa empresa exige o convite dela: o token vai no campo `convite` e precisa
+    // ser do mesmo e-mail, do papel pedido e da mesma empresa. Sem isso, qualquer conta
+    // se declarava admin ou funcionário de qualquer empresa.
+    function conviteValido(papel, empresaId) {
+      let t = request.resource.data.get('convite', '');
+      return t is string && t.size() > 0
+        && exists(/databases/$(database)/documents/invitations/$(t))
+        && get(/databases/$(database)/documents/invitations/$(t)).data.role == papel
+        && get(/databases/$(database)/documents/invitations/$(t)).data.email.lower() == authEmail()
+        && get(/databases/$(database)/documents/invitations/$(t)).data.empresa_id == empresaId
+        && get(/databases/$(database)/documents/invitations/$(t)).data.status in ['pending', 'used'];
+    }
+
     // ─── SUPER ADMINS ──────────────────────────────────────────
     match /super_admins/{uid} {
       allow read: if isAdmin() || (isAuthenticated() && request.auth.uid == uid);
       // Sem allow create: o primeiro super_admin é criado manualmente via Firebase
       // Console/Admin SDK. Depois disso, apenas outro super_admin pode promover alguém.
       allow create: if isAdmin();
-      allow update: if isAdmin() || (isAuthenticated() && request.auth.uid == uid);
+      // Só outro super_admin altera: antes o próprio usuário reativava um acesso desligado.
+      allow update: if isAdmin();
       allow delete: if isAdmin();
     }
 
@@ -88,8 +107,8 @@ service cloud.firestore {
     // gravados no funcionário, que o e-mail autenticado é o dono daquele registro —
     // não depende de nenhuma outra escrita do mesmo request (evita problema de ordem).
     match /funcionario_links/{uid} {
-      allow get: if isAdmin() || isEmpresaAdmin() || (isAuthenticated() && request.auth.uid == uid);
-      allow list: if isAdmin() || isEmpresaAdmin();
+      allow get: if isAdmin() || adminDaEmpresaDoDoc() || (isAuthenticated() && request.auth.uid == uid);
+      allow list: if isAdmin() || adminDaEmpresaDoDoc();
       allow create: if isAuthenticated() && request.auth.uid == uid
         && request.resource.data.keys().hasAll(['funcionario_id', 'empresa_id'])
         && request.resource.data.funcionario_id is string
@@ -97,7 +116,7 @@ service cloud.firestore {
         && get(/databases/$(database)/documents/funcionarios/$(request.resource.data.funcionario_id)).data.email == authEmail()
         && get(/databases/$(database)/documents/funcionarios/$(request.resource.data.funcionario_id)).data.empresa_id == request.resource.data.empresa_id;
       allow update: if false;
-      allow delete: if isAdmin() || isEmpresaAdmin() || (isAuthenticated() && request.auth.uid == uid);
+      allow delete: if isAdmin() || adminDaEmpresaDoDoc() || (isAuthenticated() && request.auth.uid == uid);
     }
 
     // ─── FUNCIONÁRIOS ──────────────────────────────────────────
@@ -116,7 +135,8 @@ service cloud.firestore {
       allow create: if isAuthenticated() && (
         requestOwnsEmpresaId('empresa_id')
         || (request.resource.data.get('uid', '') == request.auth.uid
-            && request.resource.data.get('email', '') == authEmail())
+            && request.resource.data.get('email', '') == authEmail()
+            && conviteValido('funcionario', request.resource.data.get('empresa_id', '')))
       );
 
       // Convite: o funcionário pode reivindicar um doc ainda não vinculado (sem uid) cujo
@@ -127,7 +147,11 @@ service cloud.firestore {
               resource.data.get('email', '') == authEmail()
               || resource.data.get('uid', '') == request.auth.uid
             )
-            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['uid', 'status', 'email']));
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['uid', 'status', 'email'])
+            // status só muda ao reivindicar um cadastro ainda sem dono (convite); um
+            // funcionário desativado pela empresa não se reativa sozinho.
+            && (request.resource.data.get('status', '') == resource.data.get('status', '')
+                || (resource.data.get('uid', '') == '' && request.resource.data.get('status', '') == 'Ativo')));
 
       allow delete: if ownsEmpresaId('empresa_id');
     }
@@ -175,7 +199,9 @@ service cloud.firestore {
             )
           )
           // B2C: trabalhador avulso só grava sessão própria (id_funcionario == seu uid).
+          // e nunca no espaço de uma empresa (empresa_id vazio ou o próprio uid).
           || (request.resource.data.id_funcionario == request.auth.uid
+              && request.resource.data.empresa_id in ['', request.auth.uid]
               && exists(/databases/$(database)/documents/trabalhadores/$(request.auth.uid)))
         );
 
@@ -188,10 +214,11 @@ service cloud.firestore {
       // A lista de e-mails autorizados a virar super_admin é sensível — só um super_admin
       // pode lê-la ou criá-la. Os demais documentos de config seguem a regra anterior.
       allow read: if configId == 'super_admin_emails' ? isAdmin() : isAuthenticated();
-      allow create: if configId == 'super_admin_emails'
-        ? isAdmin()
-        : (isAuthenticated() && !exists(/databases/$(database)/documents/config/$(configId)));
-      allow update, delete: if isAdmin() || isEmpresaAdmin();
+      // A configuração geral é do super_admin; cada empresa tem a sua em config/empresa_{id}.
+      // Antes qualquer conta criava documentos aqui e qualquer admin de empresa alterava a
+      // configuração de todas as empresas.
+      allow create, update, delete: if isAdmin()
+        || (configId != 'super_admin_emails' && isEmpresaAdmin() && configId == 'empresa_' + getEmpresaId());
     }
 
     // ─── SaaS - EMPRESAS ────────────────────────────────────────
@@ -214,11 +241,19 @@ service cloud.firestore {
     }
 
     // ─── EMPRESA ADMINS ────────────────────────────────────────
+    // Ninguém se declara admin de empresa: é preciso um convite de empresa_admin para o
+    // próprio e-mail (ou ser super_admin). O admin não troca a própria empresa nem o papel.
     match /empresa_admins/{adminUid} {
-      allow get: if isAdmin() || (isAuthenticated() && request.auth.uid == adminUid);
-      allow list: if isAdmin() || isEmpresaAdmin();
-      allow create: if isAdmin() || (isAuthenticated() && request.auth.uid == adminUid);
-      allow update: if isAdmin() || (isAuthenticated() && request.auth.uid == adminUid);
+      allow get: if isAdmin() || (isAuthenticated() && request.auth.uid == adminUid) || adminDaEmpresaDoDoc();
+      allow list: if isAdmin() || adminDaEmpresaDoDoc()
+        || (isAuthenticated() && resource.data.get('email', '') == authEmail());
+      allow create: if isAdmin()
+        || (isAuthenticated() && request.auth.uid == adminUid
+            && request.resource.data.get('role', '') == 'empresa_admin'
+            && conviteValido('empresa_admin', request.resource.data.get('empresa_id', '')));
+      allow update: if isAdmin()
+        || (isAuthenticated() && request.auth.uid == adminUid
+            && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['empresa_id', 'role', 'ativo', 'uid', 'email']));
       allow delete: if isAdmin();
     }
 
@@ -243,17 +278,19 @@ service cloud.firestore {
     // O ID do documento é o próprio token (48 chars aleatórios, ver src/utils/crypto.ts).
     match /invitations/{token} {
       allow get: if true; // validação pública do token na tela de aceite do convite
-      allow list: if isAdmin() || isEmpresaAdmin();
-      allow create: if isAdmin() || isEmpresaAdmin();
+      allow list: if isAdmin() || adminDaEmpresaDoDoc()
+        || (isAuthenticated() && resource.data.get('email', '').lower() == authEmail());
+      allow create: if isAdmin() || (isEmpresaAdmin() && request.resource.data.get('empresa_id', '') == getEmpresaId());
       // Quem criou o convite pode editar livremente (reenviar, revogar, trocar papel).
       // O convidado só pode marcar o próprio convite como aceito — nunca mudar role,
       // empresa_id ou email para escalar privilégio.
-      allow update: if isAdmin() || isEmpresaAdmin()
+      allow update: if isAdmin()
+        || (adminDaEmpresaDoDoc() && request.resource.data.get('empresa_id', '') == getEmpresaId())
         || (isAuthenticated()
-            && resource.data.email == authEmail()
+            && resource.data.email.lower() == authEmail()
             && resource.data.status == 'pending'
             && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'used_at']));
-      allow delete: if isAdmin() || isEmpresaAdmin();
+      allow delete: if isAdmin() || adminDaEmpresaDoDoc();
     }
 
     // ─── OBRAS PESSOAIS (B2C Worker) ──────────────────────────

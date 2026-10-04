@@ -65,6 +65,7 @@ export default function InvitePage() {
         role: 'empresa_admin',
         ativo: true,
         data_criacao: new Date().toISOString().split('T')[0],
+        convite: invitation.token,
       };
       await setDoc(doc(db, 'empresa_admins', firebaseUid), adminData);
     } else {
@@ -104,6 +105,7 @@ export default function InvitePage() {
             email: inviteEmail,
             empresa_id: invitation.empresa_id || '',
             status: 'Ativo',
+            convite: invitation.token,
           });
         }
       }

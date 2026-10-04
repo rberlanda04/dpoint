@@ -284,10 +284,10 @@ export class DataService {
     saveDatabase(this.localDb);
   }
 
-  public async loadConfig(): Promise<SystemConfig> {
+  public async loadConfig(empresaId?: string): Promise<SystemConfig> {
     if (this.config.mode === 'firebase') {
       try {
-        const config = await firebaseService.loadConfig();
+        const config = await firebaseService.loadConfig(empresaId);
         if (config) {
           this.config = { ...this.config, ...config };
           saveSystemConfig(this.config);
@@ -299,12 +299,12 @@ export class DataService {
     return this.config;
   }
 
-  public async saveConfig(config: SystemConfig): Promise<void> {
+  public async saveConfig(config: SystemConfig, empresaId?: string): Promise<void> {
     this.config = config;
     saveSystemConfig(config);
     if (this.config.mode === 'firebase') {
       try {
-        await firebaseService.saveConfig(config);
+        await firebaseService.saveConfig(config, empresaId);
       } catch (error) {
         console.error('Erro ao salvar config no Firebase:', error);
       }
@@ -391,10 +391,10 @@ export class DataService {
     }
   }
 
-  public async loadEmpresaAdmins(): Promise<EmpresaAdmin[]> {
+  public async loadEmpresaAdmins(empresaId?: string): Promise<EmpresaAdmin[]> {
     if (this.config.mode === 'firebase') {
       try {
-        return await firebaseService.loadEmpresaAdmins();
+        return await firebaseService.loadEmpresaAdmins(empresaId);
       } catch (error) {
         console.error('Erro ao carregar admins do Firebase:', error);
       }

@@ -283,8 +283,14 @@ export class FirebaseService {
   // ========================
   // Config
   // ========================
-  public async loadConfig(): Promise<Partial<SystemConfig> | null> {
+  // Cada empresa tem a própria configuração em config/empresa_{id}; sem ela, vale a
+  // configuração geral (config/app_config, só o super admin altera).
+  public async loadConfig(empresaId?: string): Promise<Partial<SystemConfig> | null> {
     try {
+      if (empresaId) {
+        const daEmpresa = await getDoc(doc(db, 'config', `empresa_${empresaId}`));
+        if (daEmpresa.exists()) return daEmpresa.data() as Partial<SystemConfig>;
+      }
       const snap = await getDoc(doc(db, 'config', 'app_config'));
       if (!snap.exists()) return null;
       return snap.data() as Partial<SystemConfig>;
@@ -294,9 +300,9 @@ export class FirebaseService {
     }
   }
 
-  public async saveConfig(config: SystemConfig): Promise<void> {
+  public async saveConfig(config: SystemConfig, empresaId?: string): Promise<void> {
     try {
-      const docRef = doc(db, 'config', 'app_config');
+      const docRef = doc(db, 'config', empresaId ? `empresa_${empresaId}` : 'app_config');
       await setDoc(docRef, config);
     } catch (error) {
       console.error('Erro ao salvar config:', error);
@@ -393,9 +399,12 @@ export class FirebaseService {
   // ========================
   // EMPRESA ADMINS
   // ========================
-  public async loadEmpresaAdmins(): Promise<EmpresaAdmin[]> {
+  // Admin de empresa só lista os admins da própria empresa (as regras exigem o filtro);
+  // sem empresaId, só o super admin consegue a lista completa.
+  public async loadEmpresaAdmins(empresaId?: string): Promise<EmpresaAdmin[]> {
     try {
-      const snap = await getDocs(collection(db, 'empresa_admins'));
+      const ref = collection(db, 'empresa_admins');
+      const snap = await getDocs(empresaId ? query(ref, where('empresa_id', '==', empresaId)) : ref);
       const admins: EmpresaAdmin[] = [];
       snap.forEach((docSnap) => {
         admins.push({ uid: docSnap.id, ...docSnap.data() } as EmpresaAdmin);

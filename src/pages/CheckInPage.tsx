@@ -130,7 +130,7 @@ export default function CheckInPage() {
   useEffect(() => {
     const empresaIdParam = searchParams.get('empresa_id') || undefined;
     
-    dataService.loadConfig().then(cfg => {
+    dataService.loadConfig(empresaIdParam).then(cfg => {
       setConfig(cfg);
     });
     

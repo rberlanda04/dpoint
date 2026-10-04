@@ -262,6 +262,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             role: 'empresa_admin',
             ativo: true,
             data_criacao: new Date().toISOString().split('T')[0],
+            convite: inviteDoc.id,
           };
           await setDoc(doc(db, 'empresa_admins', firebaseUser.uid), adminData);
           await updateDoc(inviteDoc.ref, { status: 'used', used_at: new Date().toISOString() });
@@ -292,6 +293,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
               email: normalizedEmail,
               empresa_id: claimedEmpresaId,
               status: 'Ativo',
+              convite: inviteDoc.id,
             });
           }
           await updateDoc(inviteDoc.ref, { status: 'used', used_at: new Date().toISOString() });
@@ -328,6 +330,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
               email: normalizedEmail,
               empresa_id: usedEmpresaId,
               status: 'Ativo',
+              convite: usedSnap.docs[0].id,
             });
           } else {
             // Ensure uid and email are set on existing doc

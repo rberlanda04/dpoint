@@ -76,7 +76,7 @@ export default function B2bPage() {
       setLocais(locs);
     }, empresaId);
 
-    dataService.loadEmpresaAdmins().then(admins => {
+    dataService.loadEmpresaAdmins(isSuperAdmin ? undefined : empresaAdmin?.empresa_id).then(admins => {
       setEmpresaAdmins(admins);
     });
 

@@ -6,10 +6,12 @@ import PageHeader from '../components/layouts/PageHeader';
 import { dataService } from '../utils/gasClient';
 import { useI18n, Language } from '../i18n';
 import { SystemConfig } from '../types';
+import { useAuth } from '../hooks/useAuth';
 
 export default function ConfigPage() {
   const { t, lang, setLang } = useI18n();
   const toast = useToast();
+  const { empresaAdmin } = useAuth();
   const [config, setConfig] = useState<SystemConfig>({
     id: 'app_config',
     use_geolocation: true,
@@ -23,14 +25,14 @@ export default function ConfigPage() {
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    dataService.loadConfig().then(c => {
+    dataService.loadConfig(empresaAdmin?.empresa_id).then(c => {
       setConfig(c);
       setLoading(false);
     });
-  }, []);
+  }, [empresaAdmin?.empresa_id]);
 
   const handleSave = async () => {
-    await dataService.saveConfig(config);
+    await dataService.saveConfig(config, empresaAdmin?.empresa_id);
     toast.success(t('config.saved'));
     setSaved(true);
     setTimeout(() => setSaved(false), 2000);

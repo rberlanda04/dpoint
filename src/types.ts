@@ -80,6 +80,8 @@ export interface EmpresaAdmin {
   role: 'empresa_admin';
   ativo: boolean;
   data_criacao: string;
+  /** Token do convite que deu o acesso (as regras exigem um convite válido). */
+  convite?: string;
 }
 
 export interface Venda {
