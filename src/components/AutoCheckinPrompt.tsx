@@ -66,7 +66,7 @@ export default function AutoCheckinPrompt({
   const tipo = eventType === 'enter' ? 'Check-in' : 'Check-out';
   const tipoLabel = eventType === 'enter' ? 'entrada' : 'saída';
   const isCheckout = eventType === 'exit';
-  const canDismiss = !isCheckout;
+  const canDismiss = true; // nunca obriga a marcar: a pessoa pode só ter passado pela cerca
   const canSubmit = (!requirePhoto || !!photoUrl) && (!requireObservation || observacao.trim().length > 0);
 
   useEffect(() => {
@@ -282,7 +282,7 @@ export default function AutoCheckinPrompt({
             )}
 
             <p className="text-center text-[10px] text-slate-500">
-              {isCheckout ? '' : t('autoCheckin.autoFallbackNote')}
+              {t('autoCheckin.autoFallbackNote')}
             </p>
           </div>
         </div>

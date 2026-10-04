@@ -287,8 +287,8 @@ const pt = {
   'autoCheckin.addPhoto': 'Adicionar foto',
   'autoCheckin.obsPlaceholder': 'Observação opcional...',
   'autoCheckin.registerNow': 'Registrar agora',
-  'autoCheckin.skip': 'Pular (registra automaticamente)',
-  'autoCheckin.autoFallbackNote': 'Se ignorar, o sistema registrará automaticamente com data/hora atual.',
+  'autoCheckin.skip': 'Agora não',
+  'autoCheckin.autoFallbackNote': 'Nada é registrado sem a sua confirmação.',
 
   // ===== Registros =====
   'reg.title': 'Registros de Ponto',

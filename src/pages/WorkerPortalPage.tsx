@@ -99,9 +99,10 @@ export default function WorkerPortalPage() {
   const [shiftLocation, setShiftLocation] = useState('Obra / Local de Campo');
   const timerRef = useRef<NodeJS.Timeout | null>(null);
 
-  // Limite de 8h trabalhadas: pausa automaticamente e avisa a pessoa, que pode escolher
-  // continuar em hora extra. Dispara uma única vez por turno (via shiftLimitRef), mesmo com
-  // o componente re-renderizando a cada segundo por causa do cronômetro.
+  // Limite de 8h trabalhadas: só avisa a pessoa — nunca pausa nem encerra o turno sozinho,
+  // porque a marcação de ponto tem de ser feita pelo próprio trabalhador (CLT art. 74 e
+  // Portaria 671). Dispara uma única vez por turno (via shiftLimitRef), mesmo com o
+  // componente re-renderizando a cada segundo por causa do cronômetro.
   const WORK_LIMIT_SECONDS = 8 * 60 * 60;
   const [showLimitDialog, setShowLimitDialog] = useState(false);
   const shiftLimitRef = useRef<string | null>(null);
@@ -344,24 +345,21 @@ export default function WorkerPortalPage() {
     localStorage.setItem('dpoint_active_shift', JSON.stringify(updated));
   };
 
-  // Limite de 8h: ao atingir, pausa automaticamente e avisa a pessoa (diálogo + notificação
-  // do sistema, caso a aba não esteja em foco) pra que ela decida se quer continuar em hora
-  // extra. Se ninguém tocar em "Continuar", o turno permanece pausado — esse já é o estado
-  // padrão assim que a pausa automática acontece, então não é preciso nenhum temporizador
-  // adicional pra "confirmar" a pausa.
+  // Limite de 8h: ao atingir, avisa a pessoa (diálogo + notificação do sistema, caso a aba
+  // não esteja em foco). O turno continua contando até ela mesma encerrar ou pausar; se
+  // ninguém responder, nada é marcado em nome dela.
   useEffect(() => {
     if (!activeShift || activeShift.isPaused) return;
     if (elapsedSeconds < WORK_LIMIT_SECONDS) return;
     if (shiftLimitRef.current === activeShift.id) return;
     shiftLimitRef.current = activeShift.id;
 
-    handlePauseShift();
     setShowLimitDialog(true);
 
     if ('Notification' in window && Notification.permission === 'granted') {
       try {
-        new Notification('Limite de 8h atingido', {
-          body: 'Seu turno foi pausado automaticamente ao completar 8 horas. Toque para continuar em hora extra.',
+        new Notification('Você completou 8h de turno', {
+          body: 'Se já terminou, abra o app e encerre o turno. Se continuar, o tempo segue contando como hora extra.',
           icon: '/pwa-192x192.png',
           tag: 'shift-8h-limit',
         });
@@ -622,7 +620,7 @@ export default function WorkerPortalPage() {
                     </h2>
                     {activeShift && !activeShift.isPaused && (
                       <p className="text-[11px] text-slate-400">
-                        Pausa automática ao completar 8h · faltam {formatTimer(Math.max(0, WORK_LIMIT_SECONDS - elapsedSeconds))}
+                        Aviso ao completar 8h · faltam {formatTimer(Math.max(0, WORK_LIMIT_SECONDS - elapsedSeconds))}
                       </p>
                     )}
                   </div>
@@ -1019,15 +1017,15 @@ export default function WorkerPortalPage() {
         variant="danger"
       />
 
-      {/* Limite de 8h — turno já foi pausado automaticamente; aqui só se decide se retoma */}
+      {/* Limite de 8h — só um aviso; quem encerra ou continua é sempre a própria pessoa */}
       <Dialog
         open={showLimitDialog}
         onClose={() => setShowLimitDialog(false)}
-        onConfirm={() => { handlePauseShift(); setShowLimitDialog(false); }}
-        title="Limite de 8h atingido"
-        description="Seu turno foi pausado automaticamente ao completar 8 horas trabalhadas. Deseja continuar em hora extra?"
-        confirmLabel="Continuar (Hora Extra)"
-        cancelLabel="Manter Pausado"
+        onConfirm={() => { setShowLimitDialog(false); handleStopShift(); }}
+        title="Você completou 8h de turno"
+        description="O turno continua contando. Se já terminou, encerre agora; se vai seguir, o tempo a partir daqui conta como hora extra."
+        confirmLabel="Encerrar turno agora"
+        cancelLabel="Continuar trabalhando"
       />
     </div>
   );

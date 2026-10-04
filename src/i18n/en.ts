@@ -289,8 +289,8 @@ const en: Record<TranslationKey, string> = {
   'autoCheckin.addPhoto': 'Add photo',
   'autoCheckin.obsPlaceholder': 'Optional note...',
   'autoCheckin.registerNow': 'Register now',
-  'autoCheckin.skip': 'Skip (auto-register)',
-  'autoCheckin.autoFallbackNote': 'If skipped, system will auto-register with current date/time.',
+  'autoCheckin.skip': 'Not now',
+  'autoCheckin.autoFallbackNote': 'Nothing is recorded without your confirmation.',
 
   // ===== Records =====
   'reg.title': 'Time Records',

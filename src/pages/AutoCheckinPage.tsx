@@ -131,43 +131,12 @@ export default function AutoCheckinPage() {
     setPromptEvent(null);
   }, [promptEvent, selectedFunc]);
 
-  const handlePromptDismiss = useCallback((tipo: 'Check-in' | 'Check-out') => {
-    if (tipo === 'Check-out') return; // Cannot dismiss checkout
-    // For check-in, save auto record
-    if (!promptEvent || !selectedFunc) return;
-    const { local, position } = promptEvent;
-
-    const registro: RegistroPonto = {
-      id_registro: `AUTO-${Date.now()}`,
-      id_funcionario: selectedFunc.id_funcionario,
-      id_local: local.id_local,
-      empresa_id: local.empresa_id || selectedFunc.empresa_id || '',
-      tipo: 'Check-in',
-      data_hora: new Date().toISOString(),
-      latitude_registro: position.lat,
-      longitude_registro: position.lng,
-      precisao_gps: Math.round(position.accuracy),
-      observacao: 'Auto check-in por geofence',
-      nome_funcionario: selectedFunc.nome,
-      nome_local: local.nome_empresa,
-      dentro_geofence: true,
-      tipo_verificacao: 'GPS',
-      auto: true,
-    };
-
-    dataService.registrarPonto(registro).then(() => {
-      setRegistros(prev => [registro, ...prev]);
-      setLastEvent({
-        type: 'Check-in',
-        local: local.nome_empresa,
-        time: new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }),
-      });
-    }).catch(err => {
-      console.error('Erro ao registrar ponto automático:', err);
-    });
+  // "Agora não" só fecha o aviso: a marcação de ponto é sempre um ato do próprio
+  // trabalhador (CLT art. 74 e Portaria 671), então nada é gravado sem confirmação.
+  const handlePromptDismiss = useCallback((_tipo: 'Check-in' | 'Check-out') => {
     setPromptOpen(false);
     setPromptEvent(null);
-  }, [promptEvent, selectedFunc]);
+  }, []);
 
   const todayRecords = useMemo(() => {
     if (!selectedFunc) return [];

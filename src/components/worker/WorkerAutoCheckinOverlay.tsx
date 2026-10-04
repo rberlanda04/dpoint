@@ -61,7 +61,7 @@ export default function WorkerAutoCheckinOverlay({
 
   const isCheckout = eventType === 'exit';
   const tipoSessao = isCheckout ? 'fim' : 'inicio';
-  const canDismiss = !isCheckout;
+  const canDismiss = true; // nunca obriga a marcar: a pessoa pode só ter passado pela cerca
   const canSubmit = !!photoUrl && observacao.trim().length > 0;
 
   useEffect(() => {
