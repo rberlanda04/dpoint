@@ -82,6 +82,7 @@ export default function InvitationsPage() {
         status: 'pending',
         created_at: now.toISOString(),
         expires_at: expires.toISOString(),
+        expires_ms: expires.getTime(),
       });
       setInvitations(prev => prev.map(i => i.token === inv.token ? {
         ...i,
@@ -90,6 +91,7 @@ export default function InvitationsPage() {
         status: 'pending',
         created_at: now.toISOString(),
         expires_at: expires.toISOString(),
+        expires_ms: expires.getTime(),
       } : i));
     } catch (err) {
       setError(t('portal.inv.resendError'));

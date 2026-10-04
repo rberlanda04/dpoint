@@ -99,6 +99,7 @@ export default function CompaniesPage() {
           status: 'pending',
           created_at: now.toISOString(),
           expires_at: expires.toISOString(),
+          expires_ms: expires.getTime(),
           created_by: 'super_admin',
         };
         await dataService.saveInvitation(invitation);

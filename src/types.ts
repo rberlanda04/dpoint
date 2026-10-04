@@ -123,6 +123,8 @@ export interface Invitation {
   status: 'pending' | 'used' | 'expired';
   created_at: string;
   expires_at: string;
+  /** Validade em milissegundos: as regras recusam convite vencido. */
+  expires_ms?: number;
   created_by: string;
   used_at?: string;
 }

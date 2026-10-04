@@ -124,6 +124,7 @@ export default function FuncionariosPage() {
           status: 'pending',
           created_at: now.toISOString(),
           expires_at: expires.toISOString(),
+          expires_ms: expires.getTime(),
           created_by: 'empresa_admin',
         };
         await dataService.saveInvitation(invitation);

@@ -87,7 +87,10 @@ service cloud.firestore {
         && get(/databases/$(database)/documents/invitations/$(t)).data.role == papel
         && get(/databases/$(database)/documents/invitations/$(t)).data.email.lower() == authEmail()
         && get(/databases/$(database)/documents/invitations/$(t)).data.empresa_id == empresaId
-        && get(/databases/$(database)/documents/invitations/$(t)).data.status in ['pending', 'used'];
+        && get(/databases/$(database)/documents/invitations/$(t)).data.status in ['pending', 'used']
+        // convite vencido não vale (convites antigos, sem expires_ms, seguem pela data em texto no app)
+        && (!('expires_ms' in get(/databases/$(database)/documents/invitations/$(t)).data)
+            || request.time.toMillis() < get(/databases/$(database)/documents/invitations/$(t)).data.expires_ms);
     }
 
     // ─── SUPER ADMINS ──────────────────────────────────────────
@@ -171,9 +174,11 @@ service cloud.firestore {
     // depois de criado ninguém pode alterá-lo ou apagá-lo pelo client (nem o próprio admin
     // da empresa). Uma correção deve virar um novo registro de ajuste, nunca um update.
     match /registros/{registroId} {
+      // O funcionário vê só os próprios registros: GPS e foto dos colegas não são dele (LGPD).
       allow read: if isAdmin()
         || (isEmpresaAdmin() && resource.data.empresa_id == getEmpresaId())
-        || isFuncionarioOfEmpresa(resource.data.empresa_id);
+        || (isFuncionarioOfEmpresa(resource.data.empresa_id)
+            && resource.data.id_funcionario == funcionarioId());
 
       allow create: if isAuthenticated()
         && request.resource.data.keys().hasAll(

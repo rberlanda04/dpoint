@@ -37,6 +37,12 @@ service firebase.storage {
         && (isSuperAdmin() || isAdminDaEmpresa(empresaId) || isFuncionarioDaEmpresa(empresaId));
     }
 
+    // Abrir ou listar fotos por caminho: só quem administra. O funcionário envia a própria
+    // foto e a vê pelo link salvo no registro dele; listar a pasta mostraria a dos colegas.
+    function administraEmpresa(empresaId) {
+      return request.auth != null && (isSuperAdmin() || isAdminDaEmpresa(empresaId));
+    }
+
     function fotoValida() {
       return resource == null
         && request.resource.size < 5 * 1024 * 1024
@@ -50,7 +56,7 @@ service firebase.storage {
     }
 
     match /evidencias/{empresaId}/{arquivo} {
-      allow read: if daEmpresa(empresaId);
+      allow read: if administraEmpresa(empresaId);
       allow create: if daEmpresa(empresaId) && fotoValida();
       allow update, delete: if false;
     }

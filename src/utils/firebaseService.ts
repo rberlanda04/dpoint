@@ -20,7 +20,7 @@ import {
   onSnapshot,
   Unsubscribe,
 } from 'firebase/firestore';
-import { db } from './firebase';
+import { auth, db } from './firebase';
 import { Funcionario, LocalServico, RegistroPonto, AppDatabase, Empresa, Venda, AccessKey, SystemConfig, EmpresaAdmin, Invitation, TrabalhadorAvulso, ObraPessoal, SessaoTrabalho, Compartilhamento } from '../types';
 
 export class FirebaseService {
@@ -63,9 +63,7 @@ export class FirebaseService {
         } as LocalServico);
       });
 
-      const registrosSnap = await getDocs(
-        query(collection(db, 'registros'), ...tenantFilter, orderBy('data_hora', 'desc'))
-      );
+      const registrosSnap = await this.buscarRegistrosVisiveis(tenantFilter, empresaId);
       const registros: RegistroPonto[] = [];
       registrosSnap.forEach((docSnap) => {
         const data = docSnap.data();
@@ -90,10 +88,30 @@ export class FirebaseService {
         } as RegistroPonto);
       });
 
+      registros.sort((a, b) => (b.data_hora || '').localeCompare(a.data_hora || ''));
       return { funcionarios, locais, registros };
     } catch (error) {
       console.error('Erro ao carregar dados do Firebase Firestore:', error);
       throw error;
+    }
+  }
+
+  // Admin vê os registros da empresa; o funcionário, só os próprios (as regras exigem: o
+  // GPS e a foto dos colegas não são dele, LGPD). Quando a consulta da empresa é negada,
+  // busca pelo vínculo do funcionário logado (funcionario_links/{uid}).
+  private async buscarRegistrosVisiveis(tenantFilter: QueryConstraint[], empresaId?: string) {
+    try {
+      return await getDocs(query(collection(db, 'registros'), ...tenantFilter, orderBy('data_hora', 'desc')));
+    } catch (error: any) {
+      const uid = auth.currentUser?.uid;
+      if (error?.code !== 'permission-denied' || !uid || !empresaId) throw error;
+      const link = await getDoc(doc(db, 'funcionario_links', uid));
+      if (!link.exists()) throw error;
+      return await getDocs(query(
+        collection(db, 'registros'),
+        where('empresa_id', '==', empresaId),
+        where('id_funcionario', '==', link.data().funcionario_id)
+      ));
     }
   }
 

@@ -135,6 +135,11 @@ describe("convidados legítimos", () => {
     await assertSucceeds(updateDoc(doc(NF, "invitations/TOKFUNCA"), { status: "used", used_at: "2026-10-04" }));
     await assertSucceeds(setDoc(doc(NF, "funcionario_links/NF"), { funcionario_id: "invite_NF", empresa_id: "EA" }));
   });
+  it("convite vencido não vale", async () => {
+    await env.withSecurityRulesDisabled(async (ctx) => setDoc(doc(ctx.firestore(), "invitations/TOKVENCIDO"), { role: "funcionario", email: "velho@a.com", empresa_id: "EA", status: "pending", expires_ms: Date.now() - 1000 }));
+    const V = como("V", "velho@a.com");
+    await assertFails(setDoc(doc(V, "funcionarios/invite_V"), { uid: "V", nome: "v", email: "velho@a.com", empresa_id: "EA", status: "Ativo", convite: "TOKVENCIDO" }));
+  });
   it("convite é lido pelo token (tela pública de aceite)", async () => {
     await assertSucceeds(getDoc(doc(como(null), "invitations/TOKFUNCA")));
   });
@@ -151,6 +156,12 @@ describe("funcionário", () => {
     await env.withSecurityRulesDisabled(async (ctx) => setDoc(doc(ctx.firestore(), "funcionarios/FA3"), { nome: "Edu", empresa_id: "EA", status: "Ativo" }));
     await assertFails(setDoc(doc(F(), "registros/RA3"), { empresa_id: "EA", id_funcionario: "FA3", id_local: "LA", tipo: "Check-in", data_hora: "2026-10-04T08:00:00Z" }));
     await assertFails(updateDoc(doc(F(), "registros/RA"), { data_hora: "2026-10-04T07:00:00Z" }));
+  });
+  it("vê só os próprios registros, não o GPS e a foto dos colegas", async () => {
+    await env.withSecurityRulesDisabled(async (ctx) => setDoc(doc(ctx.firestore(), "registros/RCOLEGA"), { empresa_id: "EA", id_funcionario: "FA2", id_local: "LA", tipo: "Check-in", data_hora: "2026-10-04T08:05:00Z", latitude_registro: -25.41 }));
+    await assertFails(getDoc(doc(F(), "registros/RCOLEGA")));
+    await assertFails(getDocs(query(collection(F(), "registros"), where("empresa_id", "==", "EA"))));
+    await assertSucceeds(getDocs(query(collection(F(), "registros"), where("empresa_id", "==", "EA"), where("id_funcionario", "==", "FA1"))));
   });
   it("não vê a empresa B", async () => {
     await assertFails(getDoc(doc(F(), "registros/RB")));

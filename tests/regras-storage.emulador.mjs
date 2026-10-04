@@ -52,10 +52,10 @@ describe("fotos de evidência", () => {
     await assertFails(getBytes(ref(st("AdmB"), "evidencias/EA/R1.jpg")));
     await assertFails(uploadString(ref(st("AdmB"), "evidencias/EA/R9.jpg"), FOTO, "data_url"));
   });
-  it("admin e funcionário da empresa leem e enviam na própria empresa", async () => {
+  it("admin abre as fotos da empresa; funcionário envia, mas não abre nem lista as dos colegas", async () => {
     await assertSucceeds(getBytes(ref(st("AdmA"), "evidencias/EA/R1.jpg")));
-    await assertSucceeds(getBytes(ref(st("UFA1"), "evidencias/EA/R1.jpg")));
     await assertSucceeds(uploadString(ref(st("UFA1"), "evidencias/EA/R2.jpg"), FOTO, "data_url"));
+    await assertFails(getBytes(ref(st("UFA1"), "evidencias/EA/R1.jpg")));
   });
   it("evidência não é sobrescrita nem trocada por arquivo que não é imagem", async () => {
     await assertFails(uploadString(ref(st("AdmA"), "evidencias/EA/R1.jpg"), FOTO, "data_url"));
