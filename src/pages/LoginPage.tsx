@@ -23,6 +23,9 @@ function GoogleIcon() {
   );
 }
 
+
+const WHATSAPP_CONTATO = (import.meta.env.VITE_WHATSAPP_CONTATO || '').replace(/\D/g, '');
+
 export default function LoginPage() {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
@@ -300,7 +303,7 @@ export default function LoginPage() {
             {/* Info boxes */}
             {tab === 'empresa' && (
               <div className="bg-indigo-50 border border-indigo-200 rounded-xl px-4 py-3 text-xs text-indigo-700">
-                <strong>Empresa:</strong> Acesse para gerenciar funcionários, obras e relatórios trabalhistas.
+                <strong>Empresa:</strong> Acesse para gerenciar funcionários, obras e relatórios de presença.
               </div>
             )}
 
@@ -411,11 +414,12 @@ export default function LoginPage() {
             )}
 
             {/* Empresa: Link para cadastro */}
-            {tab === 'empresa' && (
+            {/* Só aparece com um número real configurado (VITE_WHATSAPP_CONTATO, só dígitos com DDI). */}
+            {tab === 'empresa' && WHATSAPP_CONTATO && (
               <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 text-center">
                 <p className="text-xs text-slate-500 mb-2">Sua empresa ainda não tem acesso?</p>
                 <button
-                  onClick={() => window.open('https://wa.me/5511999999999', '_blank')}
+                  onClick={() => window.open(`https://wa.me/${WHATSAPP_CONTATO}`, '_blank', 'noopener')}
                   className="text-xs font-semibold text-indigo-600 hover:text-indigo-700 flex items-center justify-center gap-1 mx-auto"
                 >
                   <Building2 className="w-3.5 h-3.5" />

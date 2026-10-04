@@ -108,8 +108,8 @@ export default function LandingPage() {
     },
     {
       icon: BarChart3,
-      title: 'Relatórios Corporativos & CLT',
-      description: 'Exportação imediata de folhas de ponto CSV, horas trabalhadas por equipe e auditoria trabalhista sem complicação.',
+      title: 'Relatórios para o RH',
+      description: 'Exportação em CSV das presenças e das horas trabalhadas por equipe e por obra, prontas para conferir.',
       color: 'text-sky-600',
       bgColor: 'bg-sky-50',
     },
@@ -378,6 +378,10 @@ export default function LandingPage() {
             <span className="font-bold text-slate-900">DPoint © 2026</span>
             <span>— O Tracker Feito com Carinho</span>
           </div>
+
+          <p className="text-[11px] text-slate-400 max-w-sm">
+            Controle de presença em campo. Não é um registrador eletrônico de ponto (REP-P) da Portaria 671/2021.
+          </p>
 
           <div className="flex items-center gap-6">
             <a href="#" className="text-slate-500 hover:text-indigo-600 transition-colors no-underline font-medium">Sua Privacidade Importa</a>
