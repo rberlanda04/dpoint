@@ -366,7 +366,7 @@ export default function CheckInPage() {
       // Upload da foto para o Firebase Storage (fallback: data URL)
       let fotoFinal: string | undefined;
       if (photoUrl) {
-        fotoFinal = await uploadPhotoEvidence(photoUrl, idRegistro);
+        fotoFinal = await uploadPhotoEvidence(photoUrl, idRegistro, { empresaId: selectedLocal.empresa_id || selectedFunc.empresa_id || '' });
       }
 
       // Sem GPS confiável (permissão negada, sinal indisponível, timeout), o registro ainda
@@ -433,7 +433,7 @@ export default function CheckInPage() {
 
       let fotoFinal: string | undefined;
       if (photoUrl) {
-        fotoFinal = await uploadPhotoEvidence(photoUrl, idRegistro);
+        fotoFinal = await uploadPhotoEvidence(photoUrl, idRegistro, { empresaId: activeCheckIn.empresa_id || '' });
       }
 
       const registro: RegistroPonto = {

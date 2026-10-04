@@ -1,21 +1,66 @@
 rules_version = '2';
 
+// Fotos de evidência dos registros de ponto, separadas por dono:
+//   evidencias/{empresaId}/{arquivo}       → registros B2B de uma empresa
+//   evidencias/pessoal/{uid}/{arquivo}     → sessões do trabalhador avulso (B2C)
+// Só lê e grava quem é da empresa (super admin, admin da empresa ou funcionário vinculado)
+// ou o próprio trabalhador. Antes qualquer conta logada lia qualquer foto, bastando
+// adivinhar o id do registro. O vínculo vem do Firestore (mesmos documentos que as
+// regras de firestore.rules usam: super_admins, empresa_admins, funcionario_links).
+//
+// Cada caminho só pode ser gravado uma vez (resource == null) e a evidência é imutável,
+// coerente com a imutabilidade do registro em /registros.
 service firebase.storage {
   match /b/{bucket}/o {
-    // Fotos de evidência dos registros de ponto.
-    // Cada caminho só pode ser gravado uma vez (resource == null → arquivo ainda não
-    // existe). Isso impede que alguém sobrescreva a evidência de um registro de outra
-    // empresa a partir de um registroId adivinhado/enumerado, e mantém a evidência
-    // imutável depois de enviada — coerente com a imutabilidade do registro em si
-    // (ver firestore.rules, coleção /registros).
-    match /evidencias/{registroId} {
-      allow read: if request.auth != null;
-      allow create: if request.auth != null
-                    && resource == null
-                    && request.resource.size < 5 * 1024 * 1024
-                    && request.resource.contentType.matches('image/.*');
-      allow update: if false;
-      allow delete: if false;
+    function docPath(colecao, id) {
+      return /databases/(default)/documents/$(colecao)/$(id);
+    }
+
+    function isSuperAdmin() {
+      return firestore.exists(docPath('super_admins', request.auth.uid))
+        && firestore.get(docPath('super_admins', request.auth.uid)).data.ativo == true;
+    }
+
+    function isAdminDaEmpresa(empresaId) {
+      return firestore.exists(docPath('empresa_admins', request.auth.uid))
+        && firestore.get(docPath('empresa_admins', request.auth.uid)).data.ativo == true
+        && firestore.get(docPath('empresa_admins', request.auth.uid)).data.empresa_id == empresaId;
+    }
+
+    function isFuncionarioDaEmpresa(empresaId) {
+      return firestore.exists(docPath('funcionario_links', request.auth.uid))
+        && firestore.get(docPath('funcionario_links', request.auth.uid)).data.empresa_id == empresaId;
+    }
+
+    function daEmpresa(empresaId) {
+      return request.auth != null
+        && (isSuperAdmin() || isAdminDaEmpresa(empresaId) || isFuncionarioDaEmpresa(empresaId));
+    }
+
+    function fotoValida() {
+      return resource == null
+        && request.resource.size < 5 * 1024 * 1024
+        && request.resource.contentType.matches('image/.*');
+    }
+
+    match /evidencias/pessoal/{uid}/{arquivo} {
+      allow read: if request.auth != null && (request.auth.uid == uid || isSuperAdmin());
+      allow create: if request.auth != null && request.auth.uid == uid && fotoValida();
+      allow update, delete: if false;
+    }
+
+    match /evidencias/{empresaId}/{arquivo} {
+      allow read: if daEmpresa(empresaId);
+      allow create: if daEmpresa(empresaId) && fotoValida();
+      allow update, delete: if false;
+    }
+
+    // Fotos antigas, no caminho plano evidencias/{registroId}.jpg. Continuam abrindo pelo
+    // link salvo no registro (o token do link não depende destas regras); por caminho, só
+    // o super admin lê. Ninguém grava mais aqui.
+    match /evidencias/{arquivo} {
+      allow read: if request.auth != null && isSuperAdmin();
+      allow create, update, delete: if false;
     }
   }
 }

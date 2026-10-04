@@ -137,7 +137,7 @@ export default function WorkerCheckInPage() {
 
       let fotoFinal: string | null = null;
       if (photoUrl) {
-        fotoFinal = await uploadPhotoEvidence(photoUrl, id);
+        fotoFinal = await uploadPhotoEvidence(photoUrl, id, { uid: trabalhador.id });
       }
 
       // Sem localização confirmada, registramos mesmo assim (sinalizado) em vez de travar
@@ -186,7 +186,7 @@ export default function WorkerCheckInPage() {
       const id = generateId('sess');
       let fotoFinal: string | null = null;
       if (data.photoUrl) {
-        fotoFinal = await uploadPhotoEvidence(data.photoUrl, id);
+        fotoFinal = await uploadPhotoEvidence(data.photoUrl, id, { uid: trabalhador.id });
       }
 
       const sessao: SessaoTrabalho = {
