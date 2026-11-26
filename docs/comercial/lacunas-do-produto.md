@@ -39,31 +39,75 @@
 
 ## P1 — antes de cobrar
 
-### 5. Preço e plano definidos
+> Atualizado em 26/11/2026 (tarefa PC-02). Legenda: ✅ feito no código · 🟡 código pronto, falta
+> ação do Rogério · ⏳ pendente de decisão do Rogério (pergunta exata abaixo). Commits só locais.
+
+### 5. Preço e plano definidos — ⏳ decisão do Rogério
 - Há planos no código (`src/data/saasData.ts`: Bronze R$ 290 / 10 func / 2 obras; Prata R$ 590 / 50
   / 10; Ouro R$ 1.290 / ilimitado), mas **sem validação de mercado** nem comparação com
   concorrentes. Decidir: por faixa ou por trabalhador ativo; desconto de piloto.
+- **Pergunta:** os preços e limites atuais (Bronze/Prata/Ouro acima) valem para a primeira venda,
+  ou o preço será por trabalhador ativo/mês (quanto)? Qual o desconto ou condição do piloto?
+  Ao decidir, mudar `src/data/saasData.ts` e `functions/src/planLimits.ts` juntos (o `npm test`
+  avisa se ficarem diferentes).
 
-### 6. Cobrança
+### 6. Cobrança — ⏳ decisão do Rogério
 - Não há integração de pagamento; a coleção `vendas` é preenchida manualmente pelo super admin e
   não há bloqueio por inadimplência. Para os primeiros clientes: boleto/Pix manual + nota fiscal
   (definir CNPJ/MEI e regime para emitir NF de serviço).
+- **Perguntas:** (a) qual CNPJ/MEI emite a nota de serviço e por qual meio (Pix, boleto, qual
+  banco)? (b) Em atraso, o que acontece com a conta — só aviso, ou bloqueio de novos cadastros
+  depois de quantos dias (o registro de ponto do trabalhador nunca deve ser bloqueado)? Sem essas
+  respostas nada foi implementado; integração de pagamento automática não é necessária para os
+  primeiros clientes.
 
-### 7. Limites de plano garantidos no servidor
-- Limites de funcionários/obras são aplicados **só na interface**. As Cloud Functions de backstop
-  (`functions/src/index.ts`) existem mas **não estão publicadas**.
+### 7. Limites de plano garantidos no servidor — 🟡 código pronto, falta publicar as functions
+- Limites de funcionários/obras são aplicados **na interface** e pelo backstop
+  `enforcePlanLimitFuncionarios`/`enforcePlanLimitLocais` (`functions/src/index.ts`), que apaga o
+  cadastro excedente e registra em `plan_limit_violations`. As Firestore rules não conseguem
+  contar documentos, então a garantia no servidor depende das functions.
+- Feito: teste de paridade (`tests/functions-paridade.test.ts`, commit `71f2cc4`) — `npm test`
+  falha se os limites do servidor se afastarem dos do app. `functions` compila (`npm run build`).
+- **Pergunta:** autoriza mudar o projeto Firebase para o plano **Blaze** (pago por uso; Cloud
+  Functions exigem) e publicar as functions (`cd functions && npm run deploy`)? Sem isso o limite
+  continua só na interface.
 
-### 8. Validação de geofence no servidor
+### 8. Validação de geofence no servidor — ✅ painel (commit `5bf9298`) · 🟡 falta publicar as functions
 - A decisão "dentro/fora da cerca" é tomada no celular e pode ser enganada por GPS falso. A função
-  `auditRegistro` recalcula no servidor, mas **não está publicada** e não aparece no painel.
+  `auditRegistro` recalcula no servidor e grava em `registro_audits`.
+- Feito: a tela de registros mostra **"Cerca: servidor discorda"** (com a distância calculada)
+  quando celular e servidor divergem, e o CSV ganha a coluna "Cerca conferida no servidor". Regras:
+  o admin lista só as conferências da própria empresa; funcionário não lê; ninguém grava pelo app
+  (5 testes novos no emulador). Teste de paridade garante que servidor e celular usam a mesma
+  fórmula (commit `71f2cc4`).
+- Falta: publicar as functions (mesma pergunta do item 7). Até lá a coleção fica vazia e o painel
+  simplesmente não mostra o aviso.
 
-### 9. Hora do registro vem do celular
-- `data_hora` usa o relógio do aparelho (`new Date()`); um trabalhador pode alterar a hora do
-  celular. Usar hora do servidor (`serverTimestamp`) e guardar ambas.
+### 9. Hora do registro vem do celular — ✅ feito (commit `4817563`)
+- Todo registro agora grava as duas horas: `data_hora` (relógio do aparelho) e `recebido_em`
+  (`serverTimestamp`). As regras do Firestore **exigem** `recebido_em == request.time` — o app não
+  consegue omitir nem forjar a hora do servidor. `enviado_offline` marca o que saiu da fila sem
+  sinal.
+- O painel marca **"Hora do aparelho diverge"** (aparelho adiantado, ou atrasado mais de 5 min sem
+  ter ficado offline) e **"Enviado depois (sem sinal)"**; o CSV ganha hora do servidor, diferença
+  em minutos e a conferência. As horas trabalhadas continuam calculadas pela hora do aparelho
+  (registros offline precisam dela); a divergência fica visível para o gestor conferir.
+- Testes: 7 unitários (`npm test`) + 4 casos novos nas regras (sem hora, hora forjada, hora em
+  texto, hora certa). Registros antigos aparecem como "sem hora do servidor".
+- Isto **não** é hora legal sincronizada nem REP-P (item 13 continua em aberto).
+- Atenção ao publicar as regras: versões antigas do app em cache (PWA) sem `recebido_em` passam a
+  ter o registro recusado (vai para a fila offline até atualizar). Publicar app e regras juntos.
 
-### 10. Contrato SaaS e suporte
+### 10. Contrato SaaS e suporte — ⏳ decisão do Rogério / jurídico
 - Modelo de contrato de serviço, SLA simples, canal de suporte e procedimento de exportação/
   exclusão de dados no cancelamento.
+- Já existe no código: exportação CSV dos registros (com hora do servidor e cerca conferida) e
+  exclusão em lote dos registros de uma empresa (`firebaseService`, super admin); os termos
+  (`LegalPage.tsx`) deixam o prazo de exportação pós-cancelamento para o contrato.
+- **Perguntas:** (a) quem redige/revisa o contrato SaaS e o acordo de operador de dados (LGPD)?
+  (b) Qual canal de suporte (e-mail/WhatsApp de qual número) e horário? (c) SLA: qual
+  disponibilidade e prazo de resposta prometer? (d) Quantos dias o cliente tem para exportar os
+  dados depois de cancelar, antes da exclusão? Nenhum texto jurídico foi escrito.
 
 ## P2 — para vender como ponto oficial (REP-P, Portaria MTP nº 671/2021)
 
