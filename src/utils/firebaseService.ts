@@ -19,8 +19,10 @@ import {
   limit,
   onSnapshot,
   Unsubscribe,
+  serverTimestamp,
 } from 'firebase/firestore';
 import { auth, db } from './firebase';
+import { paraIso } from './horaServidor';
 import { Funcionario, LocalServico, RegistroPonto, AppDatabase, Empresa, Venda, AccessKey, SystemConfig, EmpresaAdmin, Invitation, TrabalhadorAvulso, ObraPessoal, SessaoTrabalho, Compartilhamento } from '../types';
 
 export class FirebaseService {
@@ -76,6 +78,8 @@ export class FirebaseService {
           empresa_id: data.empresa_id,
           tipo: data.tipo || 'Check-in',
           data_hora: data.data_hora || '',
+          recebido_em: paraIso(data.recebido_em),
+          enviado_offline: data.enviado_offline || false,
           latitude_registro: data.latitude_registro || 0,
           longitude_registro: data.longitude_registro || 0,
           observacao: data.observacao || '',
@@ -115,28 +119,37 @@ export class FirebaseService {
     }
   }
 
+  /**
+   * Grava o registro com as duas horas: `data_hora` (relógio do aparelho) e `recebido_em`
+   * (hora do servidor; as regras do Firestore exigem que seja request.time, então o app não
+   * consegue forjá-la). `enviado_offline` indica que saiu da fila sem sinal — explica um
+   * atraso entre as duas. Ver src/utils/horaServidor.ts.
+   */
+  private async gravarRegistro(rec: RegistroPonto, enviadoOffline: boolean): Promise<void> {
+    await setDoc(doc(db, 'registros', rec.id_registro), {
+      id_funcionario: rec.id_funcionario,
+      nome_funcionario: rec.nome_funcionario || '',
+      id_local: rec.id_local,
+      nome_local: rec.nome_local || '',
+      empresa_id: rec.empresa_id || '',
+      tipo: rec.tipo,
+      data_hora: rec.data_hora,
+      recebido_em: serverTimestamp(),
+      enviado_offline: enviadoOffline,
+      latitude_registro: rec.latitude_registro,
+      longitude_registro: rec.longitude_registro,
+      observacao: rec.observacao || '',
+      precisao_gps: rec.precisao_gps,
+      fotos: rec.fotos || [],
+      dentro_geofence: rec.dentro_geofence ?? false,
+      tipo_verificacao: rec.tipo_verificacao || '',
+      foto_url: rec.foto_url || '',
+      auto: rec.auto || false,
+    });
+  }
+
   public async registrarPonto(registro: RegistroPonto): Promise<void> {
-    const saveToFirestore = async (rec: RegistroPonto) => {
-      const docRef = doc(db, 'registros', rec.id_registro);
-      await setDoc(docRef, {
-        id_funcionario: rec.id_funcionario,
-        nome_funcionario: rec.nome_funcionario || '',
-        id_local: rec.id_local,
-        nome_local: rec.nome_local || '',
-        empresa_id: rec.empresa_id || '',
-        tipo: rec.tipo,
-        data_hora: rec.data_hora,
-        latitude_registro: rec.latitude_registro,
-        longitude_registro: rec.longitude_registro,
-        observacao: rec.observacao || '',
-        precisao_gps: rec.precisao_gps,
-        fotos: rec.fotos || [],
-        dentro_geofence: rec.dentro_geofence ?? false,
-        tipo_verificacao: rec.tipo_verificacao || '',
-        foto_url: rec.foto_url || '',
-        auto: rec.auto || false,
-      });
-    };
+    const saveToFirestore = (rec: RegistroPonto) => this.gravarRegistro(rec, false);
 
     // Check online status
     if (!navigator.onLine) {
@@ -172,8 +185,7 @@ export class FirebaseService {
       const remaining: RegistroPonto[] = [];
       for (const rec of queue) {
         try {
-          const docRef = doc(db, 'registros', rec.id_registro);
-          await setDoc(docRef, rec);
+          await this.gravarRegistro(rec, true);
         } catch {
           remaining.push(rec);
         }
@@ -640,6 +652,8 @@ export class FirebaseService {
         empresa_id: empresaId,
         tipo,
         data_hora: sessao.data_hora,
+        recebido_em: serverTimestamp(),
+        enviado_offline: false,
         latitude_registro: sessao.latitude,
         longitude_registro: sessao.longitude,
         precisao_gps: 0,
@@ -735,6 +749,8 @@ export class FirebaseService {
             empresa_id: data.empresa_id,
             tipo: data.tipo || 'Check-in',
             data_hora: data.data_hora || '',
+            recebido_em: paraIso(data.recebido_em),
+            enviado_offline: data.enviado_offline || false,
             latitude_registro: data.latitude_registro || 0,
             longitude_registro: data.longitude_registro || 0,
             observacao: data.observacao || '',

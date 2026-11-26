@@ -42,3 +42,7 @@ firebase deploy --only firestore:rules,storage:rules
 - `npm run dev` — ambiente de desenvolvimento (porta 3000)
 - `npm run build` — build de produção
 - `npm run lint` — verificação de tipos TypeScript
+- `npm test` — testes unitários (`node --test`, Node 22.6+)
+- `tests/regras-*.emulador.mjs` — testes das regras do Firestore/Storage; exigem Java 21,
+  `vitest` e `@firebase/rules-unit-testing` e rodam com
+  `firebase emulators:exec --only firestore,storage "npx vitest run"` (Firestore 8085, Storage 9199)

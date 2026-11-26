@@ -313,6 +313,15 @@ const pt = {
   'reg.csvAccuracy': 'Precisão',
   'reg.csvObs': 'Observação',
   'reg.csvGeofence': 'Geofence',
+  'reg.csvServerTime': 'Recebido no servidor',
+  'reg.csvClockDiff': 'Diferença aparelho x servidor (min)',
+  'reg.csvClockStatus': 'Conferência da hora',
+  'reg.clockOk': 'OK',
+  'reg.clockNoServer': 'Sem hora do servidor (registro antigo)',
+  'reg.clockOffline': 'Enviado depois (sem sinal)',
+  'reg.clockDivergent': 'Hora do aparelho diverge',
+  'reg.clockDivergentHint': 'O relógio do celular difere {min} min da hora em que o servidor recebeu o registro. Confira com o trabalhador.',
+  'reg.clockOfflineHint': 'Marcado sem sinal e enviado {min} min depois.',
 
   // ===== Configurações =====
   'config.title': 'Configurações',

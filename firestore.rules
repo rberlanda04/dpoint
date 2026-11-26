@@ -185,6 +185,10 @@ service cloud.firestore {
             ['id_funcionario', 'id_local', 'tipo', 'data_hora', 'empresa_id']
           )
         && request.resource.data.tipo in ['Check-in', 'Check-out']
+        // Hora do servidor obrigatória e impossível de forjar: o app manda serverTimestamp()
+        // e só passa se for exatamente request.time. data_hora (relógio do aparelho) segue
+        // gravada; o painel compara as duas (ver src/utils/horaServidor.ts).
+        && request.resource.data.get('recebido_em', null) == request.time
         && request.resource.data.id_funcionario is string
         && request.resource.data.id_local is string
         && request.resource.data.data_hora is string

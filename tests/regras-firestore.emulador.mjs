@@ -4,7 +4,7 @@
 import { readFileSync } from "node:fs";
 import { afterAll, beforeAll, beforeEach, describe, it } from "vitest";
 import { assertFails, assertSucceeds, initializeTestEnvironment } from "@firebase/rules-unit-testing";
-import { collection, doc, getDoc, getDocs, query, setDoc, updateDoc, where } from "firebase/firestore";
+import { collection, doc, getDoc, getDocs, query, serverTimestamp, setDoc, Timestamp, updateDoc, where } from "firebase/firestore";
 
 let env;
 const RULES = process.env.RULES || "C:/dev/registro-de-ponto-em-campo/firestore.rules";
@@ -83,7 +83,7 @@ describe("intruso com conta qualquer (x@evil.com)", () => {
   });
   it("não grava registro de ponto em nome de uma empresa", async () => {
     await env.withSecurityRulesDisabled(async (ctx) => setDoc(doc(ctx.firestore(), "trabalhadores/X"), { nome: "x" }));
-    await assertFails(setDoc(doc(X(), "registros/RX"), { empresa_id: "EA", id_funcionario: "X", id_local: "LA", tipo: "Check-in", data_hora: "2026-10-04T09:00:00Z" }));
+    await assertFails(setDoc(doc(X(), "registros/RX"), { empresa_id: "EA", id_funcionario: "X", id_local: "LA", tipo: "Check-in", data_hora: "2026-10-04T09:00:00Z", recebido_em: serverTimestamp() }));
   });
 });
 
@@ -150,12 +150,19 @@ describe("funcionário", () => {
   it("vê os locais da empresa e grava o próprio ponto", async () => {
     await assertSucceeds(getDoc(doc(F(), "locais/LA")));
     await assertSucceeds(getDoc(doc(F(), "registros/RA")));
-    await assertSucceeds(setDoc(doc(F(), "registros/RA2"), { empresa_id: "EA", id_funcionario: "FA1", id_local: "LA", tipo: "Check-out", data_hora: "2026-10-04T17:00:00Z" }));
+    await assertSucceeds(setDoc(doc(F(), "registros/RA2"), { empresa_id: "EA", id_funcionario: "FA1", id_local: "LA", tipo: "Check-out", data_hora: "2026-10-04T17:00:00Z", recebido_em: serverTimestamp() }));
   });
   it("não registra ponto em nome de colega nem altera registros", async () => {
     await env.withSecurityRulesDisabled(async (ctx) => setDoc(doc(ctx.firestore(), "funcionarios/FA3"), { nome: "Edu", empresa_id: "EA", status: "Ativo" }));
-    await assertFails(setDoc(doc(F(), "registros/RA3"), { empresa_id: "EA", id_funcionario: "FA3", id_local: "LA", tipo: "Check-in", data_hora: "2026-10-04T08:00:00Z" }));
+    await assertFails(setDoc(doc(F(), "registros/RA3"), { empresa_id: "EA", id_funcionario: "FA3", id_local: "LA", tipo: "Check-in", data_hora: "2026-10-04T08:00:00Z", recebido_em: serverTimestamp() }));
     await assertFails(updateDoc(doc(F(), "registros/RA"), { data_hora: "2026-10-04T07:00:00Z" }));
+  });
+  it("não grava ponto sem a hora do servidor nem com hora do servidor forjada", async () => {
+    const base = { empresa_id: "EA", id_funcionario: "FA1", id_local: "LA", tipo: "Check-in", data_hora: "2026-10-04T08:00:00Z" };
+    await assertFails(setDoc(doc(F(), "registros/RSEMHORA"), base));
+    await assertFails(setDoc(doc(F(), "registros/RFORJADO"), { ...base, recebido_em: Timestamp.fromDate(new Date("2026-10-04T08:00:00Z")) }));
+    await assertFails(setDoc(doc(F(), "registros/RTEXTO"), { ...base, recebido_em: "2026-10-04T08:00:00Z" }));
+    await assertSucceeds(setDoc(doc(F(), "registros/RCERTO"), { ...base, recebido_em: serverTimestamp(), enviado_offline: false }));
   });
   it("vê só os próprios registros, não o GPS e a foto dos colegas", async () => {
     await env.withSecurityRulesDisabled(async (ctx) => setDoc(doc(ctx.firestore(), "registros/RCOLEGA"), { empresa_id: "EA", id_funcionario: "FA2", id_local: "LA", tipo: "Check-in", data_hora: "2026-10-04T08:05:00Z", latitude_registro: -25.41 }));

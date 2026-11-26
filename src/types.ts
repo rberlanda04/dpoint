@@ -36,7 +36,12 @@ export interface RegistroPonto {
   nome_local?: string;
   empresa_id?: string;
   tipo: 'Check-in' | 'Check-out';
+  /** Hora do relógio do aparelho (pode ter sido alterada pelo trabalhador). */
   data_hora: string;
+  /** Hora em que o servidor recebeu o registro (serverTimestamp, ISO na leitura). */
+  recebido_em?: string;
+  /** true quando o registro saiu da fila offline (atraso esperado entre as duas horas). */
+  enviado_offline?: boolean;
   latitude_registro: number;
   longitude_registro: number;
   observacao: string;

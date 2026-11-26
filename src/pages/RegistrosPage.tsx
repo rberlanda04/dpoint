@@ -6,6 +6,7 @@ import { dataService } from '../utils/gasClient';
 import { useAuth } from '../hooks/useAuth';
 import { useI18n } from '../i18n';
 import { RegistroPonto } from '../types';
+import { divergenciaMinutos, situacaoHora, SituacaoHora } from '../utils/horaServidor';
 
 const PAGE_SIZE = 50;
 
@@ -112,10 +113,18 @@ export default function RegistrosPage() {
   const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
   const paginatedRegistros = filtered.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE);
 
+  const rotuloHora: Record<SituacaoHora, string> = {
+    ok: t('reg.clockOk'),
+    sem_hora_servidor: t('reg.clockNoServer'),
+    offline: t('reg.clockOffline'),
+    divergente: t('reg.clockDivergent'),
+  };
+
   const exportCSV = () => {
     const headers = [
       t('reg.csvEmployee'), t('reg.csvSite'), t('reg.csvType'), t('reg.csvDateTime'),
       t('reg.csvLat'), t('reg.csvLng'), t('reg.csvAccuracy'), t('reg.csvGeofence'), t('reg.csvObs'),
+      t('reg.csvServerTime'), t('reg.csvClockDiff'), t('reg.csvClockStatus'),
     ];
     const rows = filtered.map(r => [
       r.nome_funcionario || r.id_funcionario,
@@ -127,6 +136,9 @@ export default function RegistrosPage() {
       `${r.precisao_gps ?? 0}m`,
       r.dentro_geofence === false ? t('checkin.outside') : t('checkin.inside'),
       r.observacao,
+      r.recebido_em ? new Date(r.recebido_em).toLocaleString(locale) : '',
+      divergenciaMinutos(r.data_hora, r.recebido_em) ?? '',
+      rotuloHora[situacaoHora(r)],
     ]);
     const csv = [headers, ...rows].map(row => row.map(csvEscape).join(',')).join('\r\n');
     const blob = new Blob(['\uFEFF' + csv], { type: 'text/csv;charset=utf-8;' });
@@ -285,6 +297,17 @@ export default function RegistrosPage() {
                         <p className="text-slate-500 font-mono text-xs">
                           {new Date(reg.data_hora).toLocaleString(locale, { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}
                         </p>
+                        {(() => {
+                          const situacao = situacaoHora(reg);
+                          if (situacao !== 'divergente' && situacao !== 'offline') return null;
+                          const min = String(Math.abs(divergenciaMinutos(reg.data_hora, reg.recebido_em) ?? 0));
+                          const dica = t(situacao === 'divergente' ? 'reg.clockDivergentHint' : 'reg.clockOfflineHint', { min });
+                          return (
+                            <span title={dica} className="inline-block mt-1">
+                              <Badge variant={situacao === 'divergente' ? 'danger' : 'warning'}>{rotuloHora[situacao]}</Badge>
+                            </span>
+                          );
+                        })()}
                       </td>
                       <td className="py-3 px-3 hidden md:table-cell">
                         <p className="text-slate-400 text-xs truncate max-w-[200px]">{reg.observacao || '—'}</p>

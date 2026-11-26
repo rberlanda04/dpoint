@@ -315,6 +315,15 @@ const en: Record<TranslationKey, string> = {
   'reg.csvAccuracy': 'Accuracy',
   'reg.csvObs': 'Note',
   'reg.csvGeofence': 'Geofence',
+  'reg.csvServerTime': 'Received by server',
+  'reg.csvClockDiff': 'Device vs server difference (min)',
+  'reg.csvClockStatus': 'Time check',
+  'reg.clockOk': 'OK',
+  'reg.clockNoServer': 'No server time (older record)',
+  'reg.clockOffline': 'Sent later (no signal)',
+  'reg.clockDivergent': 'Device time differs',
+  'reg.clockDivergentHint': 'The phone clock differs by {min} min from when the server received the record. Check with the worker.',
+  'reg.clockOfflineHint': 'Recorded without signal and sent {min} min later.',
 
   // ===== Settings =====
   'config.title': 'Settings',
