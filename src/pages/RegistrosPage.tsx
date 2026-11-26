@@ -5,7 +5,7 @@ import PageHeader from '../components/layouts/PageHeader';
 import { dataService } from '../utils/gasClient';
 import { useAuth } from '../hooks/useAuth';
 import { useI18n } from '../i18n';
-import { RegistroPonto } from '../types';
+import { RegistroPonto, RegistroAudit } from '../types';
 import { divergenciaMinutos, situacaoHora, SituacaoHora } from '../utils/horaServidor';
 
 const PAGE_SIZE = 50;
@@ -44,6 +44,7 @@ export default function RegistrosPage() {
   const { empresaAdmin, isSuperAdmin } = useAuth();
   const { t, lang } = useI18n();
   const [registros, setRegistros] = useState<RegistroPonto[]>([]);
+  const [audits, setAudits] = useState<Record<string, RegistroAudit>>({});
   const [search, setSearch] = useState('');
   const [filterTipo, setFilterTipo] = useState('');
   const [loading, setLoading] = useState(true);
@@ -67,7 +68,10 @@ export default function RegistrosPage() {
       setLoading(false);
     }, empresaId);
 
-    return () => unsub();
+    // Conferência de cerca recalculada no servidor (Cloud Function auditRegistro).
+    const unsubAudits = dataService.listenToRegistroAudits(setAudits, empresaId);
+
+    return () => { unsub(); unsubAudits(); };
   }, [empresaId]);
 
   // Apply date preset
@@ -120,11 +124,20 @@ export default function RegistrosPage() {
     divergente: t('reg.clockDivergent'),
   };
 
+  const cercaServidor = (r: RegistroPonto): string => {
+    const a = audits[r.id_registro];
+    if (!a) return '';
+    if (a.geofenceMismatch === 'no_local_on_file') return t('reg.fenceNoSite');
+    if (a.serverComputedInside === true) return t('reg.fenceServerInside');
+    if (a.serverComputedInside === false) return t('reg.fenceServerOutside');
+    return '';
+  };
+
   const exportCSV = () => {
     const headers = [
       t('reg.csvEmployee'), t('reg.csvSite'), t('reg.csvType'), t('reg.csvDateTime'),
       t('reg.csvLat'), t('reg.csvLng'), t('reg.csvAccuracy'), t('reg.csvGeofence'), t('reg.csvObs'),
-      t('reg.csvServerTime'), t('reg.csvClockDiff'), t('reg.csvClockStatus'),
+      t('reg.csvServerTime'), t('reg.csvClockDiff'), t('reg.csvClockStatus'), t('reg.csvServerGeofence'),
     ];
     const rows = filtered.map(r => [
       r.nome_funcionario || r.id_funcionario,
@@ -139,6 +152,7 @@ export default function RegistrosPage() {
       r.recebido_em ? new Date(r.recebido_em).toLocaleString(locale) : '',
       divergenciaMinutos(r.data_hora, r.recebido_em) ?? '',
       rotuloHora[situacaoHora(r)],
+      cercaServidor(r),
     ]);
     const csv = [headers, ...rows].map(row => row.map(csvEscape).join(',')).join('\r\n');
     const blob = new Blob(['\uFEFF' + csv], { type: 'text/csv;charset=utf-8;' });
@@ -289,6 +303,14 @@ export default function RegistrosPage() {
                       </td>
                       <td className="py-3 px-3">
                         <p className="font-medium text-slate-700">{reg.nome_funcionario || `Func. #${reg.id_funcionario}`}</p>
+                        {audits[reg.id_registro]?.geofenceMismatch === true && (
+                          <span
+                            title={t('reg.fenceMismatchHint', { dist: audits[reg.id_registro]?.distanceMeters ?? '?' })}
+                            className="inline-block mt-1"
+                          >
+                            <Badge variant="danger">{t('reg.fenceMismatch')}</Badge>
+                          </span>
+                        )}
                       </td>
                       <td className="py-3 px-3 hidden sm:table-cell">
                         <p className="text-slate-500">{reg.nome_local || `Local #${reg.id_local}`}</p>

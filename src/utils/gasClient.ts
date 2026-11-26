@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { Funcionario, LocalServico, RegistroPonto, AppDatabase, SystemConfig, Empresa, Venda, AccessKey, EmpresaAdmin, Invitation, TrabalhadorAvulso, ObraPessoal, SessaoTrabalho, Compartilhamento, WorkerDatabase } from '../types';
+import { Funcionario, LocalServico, RegistroPonto, RegistroAudit, AppDatabase, SystemConfig, Empresa, Venda, AccessKey, EmpresaAdmin, Invitation, TrabalhadorAvulso, ObraPessoal, SessaoTrabalho, Compartilhamento, WorkerDatabase } from '../types';
 import { loadDatabase, saveDatabase } from '../data/db';
 import { firebaseService } from './firebaseService';
 
@@ -717,6 +717,18 @@ export class DataService {
   // ── Listeners em tempo real ─────────────────────────────────────────────
 
   /** Escuta registros em tempo real (onSnapshot). Só suportado no modo Firebase. */
+  /** Conferência de cerca feita no servidor; só existe no modo Firebase. */
+  public listenToRegistroAudits(
+    onData: (audits: Record<string, RegistroAudit>) => void,
+    empresaId?: string,
+  ): () => void {
+    if (this.config.mode === 'firebase') {
+      return firebaseService.listenToRegistroAudits(onData, empresaId);
+    }
+    onData({});
+    return () => {};
+  }
+
   public listenToRegistros(
     onData: (registros: RegistroPonto[]) => void,
     empresaId?: string,

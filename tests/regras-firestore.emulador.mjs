@@ -39,6 +39,8 @@ beforeEach(async () => {
     await s("registros/RB", { empresa_id: "EB", id_funcionario: "FB1", id_local: "LB", tipo: "Check-in", data_hora: "2026-10-04T08:00:00Z" });
     await s("invitations/TOKADMINA", { token: "TOKADMINA", role: "empresa_admin", email: "novo@a.com", empresa_id: "EA", status: "pending" });
     await s("invitations/TOKFUNCA", { token: "TOKFUNCA", role: "funcionario", email: "nf@a.com", empresa_id: "EA", status: "pending" });
+    await s("registro_audits/RA", { registroId: "RA", empresaId: "EA", serverComputedInside: false, clientClaimedInside: true, geofenceMismatch: true, distanceMeters: 850 });
+    await s("registro_audits/RB", { registroId: "RB", empresaId: "EB", serverComputedInside: true, geofenceMismatch: false });
     await s("config/app_config", { exigirFoto: false });
     await s("config/super_admin_emails", { emails: ["dono@ponto.com"] });
   });
@@ -202,5 +204,24 @@ describe("admin da empresa A (AdmA)", () => {
     await assertSucceeds(setDoc(doc(A, "locais/LA2"), { empresa_id: "EA", nome_empresa: "Obra A2" }));
     await assertSucceeds(getDoc(doc(A, "empresas/EA")));
     await assertSucceeds(updateDoc(doc(A, "invitations/TOKADMINA"), { status: "expired" }));
+  });
+});
+
+describe("conferência de cerca no servidor (registro_audits)", () => {
+  it("admin lista só as da própria empresa", async () => {
+    const A = como("AdmA", "adma@a.com");
+    await assertSucceeds(getDocs(query(collection(A, "registro_audits"), where("empresaId", "==", "EA"))));
+    await assertSucceeds(getDoc(doc(A, "registro_audits/RA")));
+    await assertFails(getDocs(query(collection(A, "registro_audits"), where("empresaId", "==", "EB"))));
+    await assertFails(getDocs(collection(A, "registro_audits")));
+    await assertFails(getDoc(doc(A, "registro_audits/RB")));
+  });
+  it("funcionário e conta qualquer não leem; ninguém grava pelo app", async () => {
+    const F = como("UFA1", "fa1@a.com");
+    await assertFails(getDoc(doc(F, "registro_audits/RA")));
+    await assertFails(getDocs(query(collection(F, "registro_audits"), where("empresaId", "==", "EA"))));
+    await assertFails(getDoc(doc(como("X", "x@evil.com"), "registro_audits/RA")));
+    await assertFails(setDoc(doc(como("AdmA", "adma@a.com"), "registro_audits/RA"), { geofenceMismatch: false }));
+    await assertSucceeds(getDocs(collection(como("S", "dono@ponto.com"), "registro_audits")));
   });
 });

@@ -23,7 +23,7 @@ import {
 } from 'firebase/firestore';
 import { auth, db } from './firebase';
 import { paraIso } from './horaServidor';
-import { Funcionario, LocalServico, RegistroPonto, AppDatabase, Empresa, Venda, AccessKey, SystemConfig, EmpresaAdmin, Invitation, TrabalhadorAvulso, ObraPessoal, SessaoTrabalho, Compartilhamento } from '../types';
+import { Funcionario, LocalServico, RegistroPonto, RegistroAudit, AppDatabase, Empresa, Venda, AccessKey, SystemConfig, EmpresaAdmin, Invitation, TrabalhadorAvulso, ObraPessoal, SessaoTrabalho, Compartilhamento } from '../types';
 
 export class FirebaseService {
   /**
@@ -766,6 +766,33 @@ export class FirebaseService {
       },
       (error) => {
         console.error('Erro no listener de registros:', error);
+      },
+    );
+  }
+
+  /**
+   * Escuta a conferência de cerca feita no servidor (registro_audits, gravada pela Cloud
+   * Function auditRegistro). Enquanto as functions não estiverem publicadas a coleção fica
+   * vazia e o painel simplesmente não mostra nada. Erros (ex.: sem permissão) não quebram
+   * a tela de registros.
+   */
+  public listenToRegistroAudits(
+    onData: (audits: Record<string, RegistroAudit>) => void,
+    empresaId?: string,
+  ): Unsubscribe {
+    const tenantFilter: QueryConstraint[] = empresaId ? [where('empresaId', '==', empresaId)] : [];
+    return onSnapshot(
+      query(collection(db, 'registro_audits'), ...tenantFilter),
+      (snap) => {
+        const audits: Record<string, RegistroAudit> = {};
+        snap.forEach((docSnap) => {
+          audits[docSnap.id] = { ...(docSnap.data() as RegistroAudit), registroId: docSnap.id };
+        });
+        onData(audits);
+      },
+      (error) => {
+        console.warn('Conferência de cerca no servidor indisponível:', error);
+        onData({});
       },
     );
   }

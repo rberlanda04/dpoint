@@ -53,6 +53,19 @@ export interface RegistroPonto {
   auto?: boolean; // true se foi auto check-in/out por geofence
 }
 
+/** Conferência feita no servidor pela Cloud Function auditRegistro (functions/src/index.ts). */
+export interface RegistroAudit {
+  registroId: string;
+  empresaId?: string | null;
+  distanceMeters?: number | null;
+  serverComputedInside?: boolean | null;
+  clientClaimedInside?: boolean | null;
+  /** true = celular e servidor discordam; 'no_local_on_file' = obra sem cadastro para conferir. */
+  geofenceMismatch?: boolean | 'no_local_on_file';
+  sequenceIssue?: string | null;
+  auditedAt?: string;
+}
+
 export interface SystemConfig {
   id?: string;
   gasUrl?: string;

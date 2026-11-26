@@ -322,8 +322,12 @@ service cloud.firestore {
     // Sem regra de create/update/delete aqui de propósito: só a Admin SDK (que ignora
     // estas regras) deve escrever nesta coleção. Ver functions/src/index.ts.
     match /registro_audits/{registroId} {
-      allow read: if isAdmin()
+      allow get: if isAdmin()
         || (isEmpresaAdmin() && get(/databases/$(database)/documents/registros/$(registroId)).data.empresa_id == getEmpresaId());
+      // O painel do admin lista as conferências da própria empresa (campo empresaId gravado
+      // pela function); funcionário não vê.
+      allow list: if isAdmin()
+        || (isEmpresaAdmin() && resource.data.get('empresaId', '') == getEmpresaId());
     }
 
     // ─── VIOLAÇÕES DE LIMITE DE PLANO (gerado só pela Cloud Function) ──────────
